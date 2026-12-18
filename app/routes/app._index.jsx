@@ -1,8 +1,10 @@
+import PropTypes from "prop-types";
 // app/routes/app._index.jsx
 // Badge Blitz — Main Dashboard
 
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, Component } from "react";
-import { useFetcher, useLoaderData } from "react-router";
+import { checkBadgeInput } from "../lib/badge-input";
+import { useFetcher, useLoaderData, useNavigate } from "react-router";
 import {
   Page,
   Layout,
@@ -93,13 +95,48 @@ export async function loader({ request }) {
 // ── Action ──────────────────────────────────────────────────
 export async function action({ request }) {
   const { session } = await authenticate.admin(request);
-  const formData = await request.formData();
+  if (request.method !== "POST") return data({error:"POST required."},{status:405});
+  if (Number(request.headers.get("content-length")) > 600000) return data({error:"Form too large."},{status:413});
+  let formData;
+  try { formData=await request.formData(); } catch { return data({error:"Invalid form."},{status:400}); }
+  const problem=checkBadgeInput(formData);
+  if(problem) return data({error:problem},{status:400});
   const intent = formData.get("intent");
   const badgeId = formData.get("badgeId");
 
+  // Keep the free-plan count and insertion in one serializable transaction.
+  if (intent === "create" || intent === "duplicate") {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        return await db.$transaction(
+          tx => saveBadgeAction(tx,session,formData,intent,badgeId),
+          { isolationLevel: "Serializable" }
+        );
+      } catch (error) {
+        if (error.code === "P2034" && attempt < 2) continue;
+        return data({error:"Could not save the badge. Please retry."},{status:503});
+      }
+    }
+  }
+  return saveBadgeAction(db,session,formData,intent,badgeId);
+}
+
+function utcInput(value) {
+  return value && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? value + "Z" : value;
+}
+
+async function saveBadgeAction(db,session,formData,intent,badgeId) {
+  // Resolve ownership from Shopify's authenticated session, never from a form field.
+  const owner = intent === "create" ? null : await db.shop.findUnique({
+    where: { shopDomain: session.shop },
+  });
+  if (intent !== "create" && !owner) {
+    return data({ error: "Shop not found." }, { status: 404 });
+  }
+
   if (intent === "delete") {
     try {
-      await db.badge.delete({ where: { id: badgeId } });
+      await db.badge.delete({ where: { id: badgeId, shopId: owner.id } });
       return data({ success: true });
     } catch {
       return data({ error: "Failed to delete badge. Please try again." }, { status: 500 });
@@ -126,8 +163,8 @@ export async function action({ request }) {
     if (!label || !label.trim()) return data({ error: "Label is required." }, { status: 400 });
     const px = formData.get("px");
     const py = formData.get("py");
-    const startsAtRaw = formData.get("startsAt");
-    const endsAtRaw = formData.get("endsAt");
+    const startsAtRaw = utcInput(formData.get("startsAt"));
+    const endsAtRaw = utcInput(formData.get("endsAt"));
     await db.badge.create({
       data: {
         shopId: shopRecord.id,
@@ -182,7 +219,7 @@ export async function action({ request }) {
     // so that editing badge appearance never resets targeting.
     try {
       await db.badge.update({
-        where: { id: badgeId },
+        where: { id: badgeId, shopId: owner.id },
         data: {
           label: label.trim(),
           color: formData.get("color") || "#FF4136",
@@ -202,7 +239,6 @@ export async function action({ request }) {
           slideFrom: formData.get("slideFrom") || "LEFT",
           scrollingEnabled: formData.get("scrollingEnabled") === "true",
           scrollSpeed: parseInt(formData.get("scrollSpeed") || "20", 10),
-          showCountdown: formData.get("showCountdown") === "true",
           iconDataUrl: formData.get("iconDataUrl") || null,
           fontFamily: formData.get("fontFamily") || "system",
           textTransform: formData.get("textTransform") || "none",
@@ -219,13 +255,11 @@ export async function action({ request }) {
   }
 
   if (intent === "duplicate") {
-    const src = await db.badge.findUnique({ where: { id: badgeId } });
+    const src = await db.badge.findUnique({ where: { id: badgeId, shopId: owner.id } });
     if (!src) return data({ error: "Badge not found." }, { status: 404 });
     // Enforce free plan limit on duplicate too
-    const { shop: dupShop } = session;
-    const dupShopRecord = await db.shop.findUnique({ where: { shopDomain: dupShop } });
-    if (dupShopRecord?.plan === "FREE") {
-      const dupCount = await db.badge.count({ where: { shopId: dupShopRecord.id } });
+    if (owner.plan === "FREE") {
+      const dupCount = await db.badge.count({ where: { shopId: owner.id } });
       if (dupCount >= 3) {
         return data(
           { error: "Free plan limit reached. Upgrade to Pro to create unlimited badges." },
@@ -233,12 +267,9 @@ export async function action({ request }) {
         );
       }
     }
-    try {
-      const { id: _id, createdAt: _c, updatedAt: _u, syncedTargetIds: _s, ...rest } = src;
-      await db.badge.create({ data: { ...rest, label: rest.label + " (copy)", active: false, priority: 0 } });
-    } catch {
-      return data({ error: "Failed to duplicate badge. Please try again." }, { status: 500 });
-    }
+    const rest = { ...src };
+    for (const field of ["id", "createdAt", "updatedAt", "syncedTargetIds"]) delete rest[field];
+    await db.badge.create({ data: { ...rest, label: rest.label.slice(0,143) + " (copy)", active: false, priority: 0 } });
     return data({ success: true });
   }
 
@@ -246,7 +277,7 @@ export async function action({ request }) {
     const ids = JSON.parse(formData.get("badgeIds") || "[]");
     const active = formData.get("active") === "true";
     try {
-      await db.badge.updateMany({ where: { id: { in: ids } }, data: { active } });
+      await db.badge.updateMany({ where: { shopId: owner.id, id: { in: ids } }, data: { active } });
     } catch {
       return data({ error: "Failed to update badges. Please try again." }, { status: 500 });
     }
@@ -254,27 +285,29 @@ export async function action({ request }) {
   }
 
   if (intent === "product-badges") {
-    const { session } = await authenticate.admin(request);
-    const { shop } = session;
-    const shopRecord = await db.shop.findUnique({ where: { shopDomain: shop } });
-    if (!shopRecord) return data({ error: "Shop not found." }, { status: 400 });
+    if (owner.plan !== "PRO") {
+      return data({ error: "Product Badge Stacks requires PRO." }, { status: 403 });
+    }
+    const shopRecord = owner;
 
     const productId = formData.get("productId")?.trim();
     if (!productId) return data({ error: "Product ID required." }, { status: 400 });
     const selectedIds = JSON.parse(formData.get("selectedBadgeIds") || "[]");
 
     const allBadges = await db.badge.findMany({ where: { shopId: shopRecord.id } });
-    await Promise.all(allBadges.map((badge) => {
+    await db.$transaction(allBadges.flatMap((badge) => {
       const current = badge.targetIds ? badge.targetIds.split(",").map((s) => s.trim()).filter(Boolean) : [];
       const has = current.includes(productId);
       const want = selectedIds.includes(badge.id);
-      if (has === want) return Promise.resolve();
+      if (has === want) return [];
       const updated = want ? [...new Set([...current, productId])] : current.filter((id) => id !== productId);
       return db.badge.update({
-        where: { id: badge.id },
+        where: { id: badge.id, shopId: owner.id },
         data: {
           targetIds: updated.length ? updated.join(",") : null,
-          targetType: updated.length ? "SPECIFIC" : "ALL",
+          targetType: "SPECIFIC",
+          syncedTargetIds: null,
+          collectionIds: null,
         },
       });
     }));
@@ -284,8 +317,9 @@ export async function action({ request }) {
   if (intent === "update-targeting") {
     try {
       await db.badge.update({
-        where: { id: badgeId },
+        where: { id: badgeId, shopId: owner.id },
         data: {
+          syncedTargetIds: null,
           targetType: formData.get("targetType") || "ALL",
           targetIds: formData.get("targetIds") || null,
           collectionIds: formData.get("collectionIds") || null,
@@ -298,9 +332,9 @@ export async function action({ request }) {
   }
 
   if (intent === "update-schedule") {
-    const startsAtRaw = formData.get("startsAt");
-    const endsAtRaw   = formData.get("endsAt");
-    // Validate dates before persisting
+    const startsAtRaw = utcInput(formData.get("startsAt"));
+    const endsAtRaw   = utcInput(formData.get("endsAt"));
+    // The editor displays UTC even when the server has a different time zone.
     if (startsAtRaw && isNaN(new Date(startsAtRaw).getTime())) {
       return data({ error: "Invalid start date." }, { status: 400 });
     }
@@ -309,7 +343,7 @@ export async function action({ request }) {
     }
     try {
       await db.badge.update({
-        where: { id: badgeId },
+        where: { id: badgeId, shopId: owner.id },
         data: {
           startsAt:      startsAtRaw ? new Date(startsAtRaw) : null,
           endsAt:        endsAtRaw   ? new Date(endsAtRaw)   : null,
@@ -340,8 +374,8 @@ export async function action({ request }) {
     const bP = b.priority ?? 0;
     try {
       await Promise.all([
-        db.badge.update({ where: { id: a.id }, data: { priority: bP === aP ? (direction === "up" ? aP + 1 : aP - 1) : bP } }),
-        db.badge.update({ where: { id: b.id }, data: { priority: bP === aP ? (direction === "up" ? bP - 1 : bP + 1) : aP } }),
+        db.badge.update({ where: { id: a.id, shopId: owner.id }, data: { priority: bP === aP ? (direction === "up" ? aP + 1 : aP - 1) : bP } }),
+        db.badge.update({ where: { id: b.id, shopId: owner.id }, data: { priority: bP === aP ? (direction === "up" ? bP - 1 : bP + 1) : aP } }),
       ]);
     } catch {
       return data({ error: "Failed to reorder badges." }, { status: 500 });
@@ -349,10 +383,10 @@ export async function action({ request }) {
     return data({ success: true });
   }
 
-  // default: toggle active
+  // Only the validated toggle action remains.
   const active = formData.get("active") === "true";
   try {
-    await db.badge.update({ where: { id: badgeId }, data: { active } });
+    await db.badge.update({ where: { id: badgeId, shopId: owner.id }, data: { active } });
   } catch {
     return data({ error: "Failed to update badge status." }, { status: 500 });
   }
@@ -361,6 +395,14 @@ export async function action({ request }) {
 
 // ── CropModal ────────────────────────────────────────────────
 const CROP_SIZE = 300; // viewport px
+
+function onArrow(event, move) {
+  const delta = { ArrowUp: [0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0] }[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 5 : 1;
+  move(delta[0]*step, delta[1]*step);
+}
 
 function CropModal({ src, onApply, onCancel }) {
   const imgRef = useRef(null);
@@ -433,18 +475,21 @@ function CropModal({ src, onApply, onCancel }) {
 
         {/* Crop viewport */}
         <div
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={stopDrag}
-          onMouseLeave={stopDrag}
+          role="slider" aria-valuenow={Math.round(offset.y)} aria-valuemin={Math.floor(Math.min(0,CROP_SIZE-(naturalSize?.h||0)*zoom))} aria-valuemax={0} aria-valuetext={`Offset ${Math.round(offset.x)}, ${Math.round(offset.y)} pixels`} tabIndex={0} aria-label="Move photo with the arrow keys"
+          onKeyDown={event=>onArrow(event,(x,y)=>setOffset(old=>clamp(old.x+x,old.y+y,zoom,naturalSize)))}
+          onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);handleMouseDown(event);}}
+          onPointerMove={handleMouseMove}
+          onPointerUp={stopDrag}
+          onPointerCancel={stopDrag}
           style={{
-            width: CROP_SIZE, height: CROP_SIZE, overflow: "hidden", borderRadius: 8,
+            touchAction: "none", width: CROP_SIZE, height: CROP_SIZE, overflow: "hidden", borderRadius: 8,
             position: "relative", cursor: dragging ? "grabbing" : "grab",
             border: "2px solid #333", background: "#000",
           }}
         >
           {/* The image — invisible until naturalSize is ready so there's no jump */}
           <img
+            alt="Product crop preview"
             ref={imgRef}
             src={src}
             onLoad={handleImageLoad}
@@ -815,14 +860,17 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
     return () => window.removeEventListener("beforeunload", handler);
   }, [isDirty]);
 
-  // Reset dirty flag after successful save
+  const completedSave = useRef(null);
+  // Apply each result once, even when the parent supplies a new callback.
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.success) {
+    if (fetcher.state === "idle" && fetcher.data?.success && completedSave.current !== fetcher.data) {
+      completedSave.current = fetcher.data;
+      if (editingBadge) onEditDone();
       dirtyCheckActive.current = false;
       setIsDirty(false);
       setTimeout(() => { dirtyCheckActive.current = true; }, 150);
     }
-  }, [fetcher.state, fetcher.data]);
+  }, [fetcher.state, fetcher.data, editingBadge, onEditDone]);
 
   // Populate builder state when an existing badge is loaded for editing
   useEffect(() => {
@@ -926,6 +974,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
 
   const handleMouseDown = useCallback((e) => {
     e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
     setSnappedCorner(null);
   }, []);
@@ -1141,8 +1190,16 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
         <div style={{ width: "100%", maxWidth: 340 }}>
           <div
             ref={containerRef}
-            onMouseMove={(e) => { handleMouseMove(e); handle3DMouseMove(e); }}
-            onMouseUp={handleMouseUp}
+            role="slider" aria-valuenow={Math.round(pos.y)} aria-valuetext={`Horizontal ${Math.round(pos.x)}%, vertical ${Math.round(pos.y)}%`} tabIndex={0} aria-label="Badge preview. Move the badge with the arrow keys."
+            onKeyDown={event=>onArrow(event,(x,y)=>{
+              const bound=n=>Math.max(5,Math.min(95,n));
+              if(shape==="CORNER_POP")return;
+              setSnappedCorner(null);
+              setPos(old=>({x:shape==="BAR"?old.x:bound(old.x+x),y:bound(old.y+y)}));
+            })}
+            onPointerMove={(e) => { handleMouseMove(e); handle3DMouseMove(e); }}
+            onPointerUp={handleMouseUp}
+            onPointerCancel={handleMouseUp}
             onMouseLeave={() => { handleMouseUp(); handle3DMouseLeave(); if (hoverOnly || slideIn) setPreviewHovered(false); }}
             onMouseEnter={() => { if (hoverOnly || slideIn) setPreviewHovered(true); }}
             style={{
@@ -1206,7 +1263,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                   ...animStyle,
                 };
                 return (
-                  <span ref={badgeRef} onMouseDown={handleMouseDown} style={{ ..._outerStyle, ...buildVisStyle("translate(-50%,-50%)") }}>
+                  <span ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ..._outerStyle, ...buildVisStyle("translate(-50%,-50%)") }}>
                     <span style={_innerStyle}>{badgeContent}</span>
                   </span>
                 );
@@ -1215,7 +1272,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 <div style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>{badgeContent}</div>
               );
               if (shape === "BAR") return (
-                <div ref={badgeRef} onMouseDown={handleMouseDown} style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
+                <div ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
                   {scrollingEnabled && !iconDataUrl ? (
                     <span style={{ display: "inline-block", whiteSpace: "nowrap", animation: `bb-marquee ${scrollSpeed}s linear infinite` }}>
                       {(() => { const seg = (label || "My Badge") + "\u00a0\u00a0·\u00a0\u00a0"; return seg.repeat(16); })()}
@@ -1224,7 +1281,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 </div>
               );
               return (
-                <span ref={badgeRef} onMouseDown={handleMouseDown} style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
+                <span ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
                   {badgeContent}
                 </span>
               );
@@ -1697,7 +1754,6 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 fd.append("shadowStyle", shadowStyle);
                 fd.append("animEffect", animEffect);
                 fetcher.submit(fd, { method: "post" });
-                if (editingBadge) onEditDone();
               }}
               style={{
                 display: "inline-block",
@@ -1752,6 +1808,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
 
 // ── ProductBadgeManager ───────────────────────────────────────
 function ProductBadgeManager({ badges, isPro }) {
+  const navigate = useNavigate();
   const fetcher = useFetcher();
   const [productId, setProductId] = useState("");
   const [committed, setCommitted] = useState("");
@@ -1799,7 +1856,7 @@ function ProductBadgeManager({ badges, isPro }) {
               Assign multiple badges to any individual product. Stack a sale badge, a low-stock badge, and a custom label — all on one product card.
             </Text>
           </BlockStack>
-          <Button variant="primary" url="/app/upgrade">Upgrade — $4.99/mo</Button>
+          <Button variant="primary" onClick={() => navigate("/app/upgrade")}>Upgrade — $4.99/mo</Button>
         </InlineStack>
       </div>
     );
@@ -2165,7 +2222,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
   const [targetingOpen, setTargetingOpen] = useState(false);
   const [cardTargetType, setCardTargetType] = useState(badge.targetType || "ALL");
   const [selectedProductIds, setSelectedProductIds] = useState(() =>
-    new Set((badge.targetIds || "").split(",").map((s) => s.trim()).filter((s) => s && !/^\d+$/.test(s)))
+    new Set((badge.targetIds || "").split(",").map((s) => s.trim()).filter(Boolean))
   );
   const [selectedCollectionIds, setSelectedCollectionIds] = useState(() =>
     new Set((badge.collectionIds || "").split(",").map((s) => s.trim()).filter(Boolean))
@@ -2208,9 +2265,8 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
   }, [pickerSearch]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSaveTargeting = () => {
-    // Strip legacy numeric IDs — only keep handles (non-numeric strings)
     const targetIds = cardTargetType === "SPECIFIC"
-      ? [...selectedProductIds].filter((id) => !/^\d+$/.test(id)).join(",")
+      ? [...selectedProductIds].join(",")
       : "";
     const collectionIds = cardTargetType === "COLLECTION" ? [...selectedCollectionIds].join(",") : "";
     fetcher.submit(
@@ -2501,7 +2557,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
                     </div>
                     {selectedCollectionIds.size > 0 && (
                       <div style={{ marginTop: 5, fontSize: 11, color: "#666" }}>
-                        {selectedCollectionIds.size} collection{selectedCollectionIds.size !== 1 ? "s" : ""} selected · run "Sync Inventory" to apply
+                        {selectedCollectionIds.size} collection{selectedCollectionIds.size !== 1 ? "s" : ""} selected · run &quot;Sync Inventory&quot; to apply
                       </div>
                     )}
                   </>
@@ -2545,7 +2601,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
           {scheduleOpen && (
             <div style={{ marginTop: 8, border: "1px solid #e1e3e5", borderRadius: 8, padding: 10 }}>
               <div style={{ fontSize: 10, color: "#b45309", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 4, padding: "4px 8px", marginBottom: 8 }}>
-                Times are in <strong>UTC</strong>. Your store's local timezone may differ.
+                Times are in <strong>UTC</strong>. Your store&apos;s local timezone may differ.
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
                 <div>
@@ -2652,6 +2708,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
 
 // ── Dashboard ────────────────────────────────────────────────
 export default function Dashboard() {
+  const navigate = useNavigate();
   const { shop, plan, badges, badgeCount, themeExtensionEnabled } = useLoaderData();
   const fetcher = useFetcher();
   const syncFetcher = useFetcher();
@@ -2668,9 +2725,11 @@ export default function Dashboard() {
       title="Badge Blitz"
       subtitle={`${shop} · ${isPro ? "Pro Plan" : "Free Plan"}`}
       primaryAction={{
-        content: "Create Badge",
-        url: "/app/badges/new",
-        disabled: atLimit,
+        content: editingBadge ? "Continue editing" : "Create Badge",
+        onAction: () => {
+          builderRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+        },
+        disabled: atLimit && !editingBadge,
       }}
       secondaryActions={[
         {
@@ -2682,6 +2741,9 @@ export default function Dashboard() {
       ]}
     >
       <Layout>
+        {fetcher.state === "idle" && fetcher.data?.error && (
+          <Layout.Section><Banner tone="critical">{fetcher.data.error}</Banner></Layout.Section>
+        )}
         {/* Intro section */}
         <Layout.Section>
           <div style={{
@@ -2776,9 +2838,9 @@ export default function Dashboard() {
             <Banner
               title="You've reached the free badge limit"
               tone="warning"
-              action={{ content: "Upgrade to PRO — $4.99/mo", url: "/app/upgrade" }}
+              action={{ content: "Upgrade to PRO — $4.99/mo", onAction: () => navigate("/app/upgrade") }}
             >
-              Free stores can run up to 3 active badges. Upgrade for unlimited.
+              Free stores can save up to 3 badges. Upgrade for unlimited.
             </Banner>
           </Layout.Section>
         )}
@@ -2789,7 +2851,7 @@ export default function Dashboard() {
               tone="warning"
               action={{ content: "Open theme editor", url: `https://${shop}/admin/themes/current/editor?context=apps`, target: "_blank" }}
             >
-              Your badges won't appear on your storefront until you enable the app embed in your theme customizer under App embeds.
+              Your badges won&apos;t appear on your storefront until you enable the app embed in your theme customizer under App embeds.
             </Banner>
           </Layout.Section>
         )}
@@ -2826,7 +2888,7 @@ export default function Dashboard() {
                   </Text>
                 </BlockStack>
                 {!isPro && (
-                  <Button variant="primary" url="/app/upgrade" size="slim">Upgrade for unlimited</Button>
+                  <Button variant="primary" onClick={() => navigate("/app/upgrade")} size="slim">Upgrade for unlimited</Button>
                 )}
               </InlineStack>
 
@@ -2864,3 +2926,54 @@ export default function Dashboard() {
     </Page>
   );
 }
+
+const badgeProps = PropTypes.shape({
+  animEffect: PropTypes.string,
+  borderColor: PropTypes.string,
+  collectionIds: PropTypes.string,
+  color: PropTypes.string,
+  edgeStyle: PropTypes.string,
+  fontFamily: PropTypes.string,
+  gradientColorEnd: PropTypes.string,
+  gradientDirection: PropTypes.string,
+  iconDataUrl: PropTypes.string,
+  position: PropTypes.string,
+  shadowStyle: PropTypes.string,
+  slideFrom: PropTypes.string,
+  targetType: PropTypes.string,
+  textColor: PropTypes.string,
+  textTransform: PropTypes.string,
+  type: PropTypes.string,
+  borderWidth: PropTypes.number,
+  hoverDuration: PropTypes.number,
+  scrollSpeed: PropTypes.number,
+  gradientEnabled: PropTypes.bool,
+  hoverOnly: PropTypes.bool,
+  scrollingEnabled: PropTypes.bool,
+  showCountdown: PropTypes.bool,
+  slideIn: PropTypes.bool,
+  startsAt: PropTypes.oneOfType([PropTypes.string, PropTypes.instanceOf(Date)]),
+  endsAt: PropTypes.oneOfType([PropTypes.string, PropTypes.instanceOf(Date)]),
+  id: PropTypes.string,
+  label: PropTypes.string,
+  active: PropTypes.bool,
+  size: PropTypes.number,
+  shape: PropTypes.string,
+  targetIds: PropTypes.string,
+  positionX: PropTypes.number,
+  positionY: PropTypes.number,
+});
+CropModal.propTypes = {src: PropTypes.string.isRequired, onApply: PropTypes.func.isRequired, onCancel: PropTypes.func.isRequired};
+BuilderErrorBoundary.propTypes = {children: PropTypes.node};
+CustomBadgeBuilder.propTypes = {
+  disabled: PropTypes.bool, previewImage: PropTypes.string, onImageChange: PropTypes.func.isRequired,
+  editingBadge: badgeProps, onEditDone: PropTypes.func.isRequired,
+};
+ProductBadgeManager.propTypes = { badges: PropTypes.arrayOf(badgeProps).isRequired, isPro: PropTypes.bool };
+FeaturedBadgePreview.propTypes = {preset: badgeProps.isRequired};
+FeaturedBadges.propTypes = {disabled: PropTypes.bool};
+OnboardingChecklist.propTypes = {shop: PropTypes.string.isRequired, themeExtensionEnabled: PropTypes.bool};
+MyBadgeCard.propTypes = {
+  badge: badgeProps.isRequired, previewImage: PropTypes.string, fetcher: PropTypes.object.isRequired,
+  onEdit: PropTypes.func.isRequired, isFirst: PropTypes.bool, isLast: PropTypes.bool,
+};

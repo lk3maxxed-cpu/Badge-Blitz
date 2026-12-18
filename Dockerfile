@@ -1,25 +1,23 @@
-FROM node:20-alpine
+FROM node:22-alpine AS builder
 RUN apk add --no-cache openssl
-
-EXPOSE 3000
-
 WORKDIR /app
-
-ENV NODE_ENV=production
-
-COPY package.json package-lock.json* ./
-
-RUN npm ci --omit=dev && npm cache clean --force
-
+COPY package.json package-lock.json ./
+# GitHub Actions audits the exact production lockfile in a separate step.
+RUN npm ci --include=dev --no-audit --no-fund --foreground-scripts --fetch-retries=1
 COPY . .
+RUN npx --no-install prisma generate && npm run build && npm prune --omit=dev --no-audit --no-fund
 
-# DATABASE_URL must be provided at runtime via environment variable.
-# The build step only generates the Prisma client — it does not connect to the database.
-RUN npm run build
-
-# Run migrations then start the app.
-# DATABASE_URL is injected by your hosting provider (Railway, Render, Fly.io, etc.)
-CMD ["npm", "run", "docker-start"]
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://localhost:3000/health || exit 1
+FROM node:22-alpine
+RUN apk add --no-cache openssl
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=builder /app/package.json /app/package-lock.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/prisma ./prisma
+COPY --from=builder /app/build ./build
+USER node
+EXPOSE 3000
+# The client is generated in the builder. Only migrations require DB access.
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec ./node_modules/.bin/react-router-serve ./build/server/index.js"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${PORT:-3000}/health" || exit 1

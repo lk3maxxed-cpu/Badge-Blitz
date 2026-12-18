@@ -84,6 +84,10 @@ module.exports = {
         ".graphqlrc.{js,ts}",
         "shopify.server.{js,ts}",
         "**/*.server.{js,ts}",
+        "app/entry.server.jsx",
+        "app/routes/webhooks.*.jsx",
+        "app/routes/app._index.jsx",
+        "app/routes/app.upgrade.jsx",
       ],
       env: {
         node: true,

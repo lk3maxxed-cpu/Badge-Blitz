@@ -1,0 +1,49 @@
+name: Test refreshed package resolution
+on:
+  push:
+    branches: [launch-readiness]
+    paths: [.github/workflows/repair.yml]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compare advisories
+        run: |
+          report() {
+            npm audit --omit=dev --json > "$1.json" || test $? = 1
+            node -e 'const r=require("./"+process.argv[1]+".json"); console.log(process.argv[1],JSON.stringify(r.metadata.vulnerabilities));console.log("High and critical:",Object.values(r.vulnerabilities).filter(v=>["high","critical"].includes(v.severity)).map(v=>v.name).join(", "))' "$1"
+          }
+          report baseline
+          mv package-lock.json ../original-lock.json
+          npm install --ignore-scripts --no-audit --package-lock-only --fetch-retries=1
+          report refreshed
+          node <<'NODE'
+          const fs=require('node:fs'), r=require('./refreshed.json'), pkg=require('./package.json');
+          for(const [name,v] of Object.entries(r.vulnerabilities))console.log(name,v.severity,v.range);
+          if(r.vulnerabilities['deepmerge-ts'])pkg.overrides['@prisma/config']={'deepmerge-ts':'^8.0.0'};
+          if(r.vulnerabilities.effect)(pkg.overrides['@prisma/config']??={}).effect='^3.22.1';
+          fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit --fetch-retries=1
+          report candidate
+          git diff --stat
+      - run: npm ci --no-audit
+      - run: npx --no-install prisma generate && npm run build && npm run typecheck
+      - run: npm run lint && node --test tests/*.test.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-lockfile
+          path: |
+            package.json
+            package-lock.json
+          retention-days: 1
+      - run: npm audit --omit=dev --audit-level=high
