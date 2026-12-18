@@ -5,6 +5,8 @@ export const packs = [
   "Frutiger Aero",
   "Kawaii Pop",
   "Holographic",
+  "Emoji",
+  "Meme Pins",
 ];
 const captions = [
   "New drop|Rare find|Limited|After dark|Hot item|One off|In stock|Drop 02|Fresh|Last call|Reissue|Exclusive",
@@ -37,7 +39,37 @@ export const stickers = captions.flatMap((line, p) =>
     textColor: ["#15142e", "#ffffff", "#053e57", "#472039", "#211b40"][p],
   })),
 );
+const expressions =
+  "Big grin|Happy|Cheeky|Love it|Too cool|Geek chic|LOL|Little devil|Kisses|Eye roll|Wow|Blushing|Wink|Money eyes|Thinking|Star struck|Chill|Goofy|Grumpy|Surprised".split(
+    "|",
+  );
+expressions.forEach((label, index) =>
+  stickers.push({
+    key: "face1:" + index,
+    label,
+    pack: 5,
+    index,
+    kind: "face",
+    color: { 7: "#c573ff", 10: "#7bdeff", 18: "#ff5941" }[index] || "#ffce28",
+    textColor: "#382022",
+  }),
+);
+"BRUH|WOMP WOMP|SUS|NO CAP|BIG MOOD|VERY DEMURE|LET IT COOK|MAIN CHARACTER|IYKYK|PLOT TWIST|IT'S GIVING|NEED THIS"
+  .split("|")
+  .forEach((label, index) =>
+    stickers.push({
+      key: "meme1:" + index,
+      label,
+      pack: 6,
+      index,
+      kind: "meme",
+      color: inks[(index + 2) % inks.length],
+      textColor: "#ffffff",
+    }),
+  );
 const byKey = new Map(stickers.map((item) => [item.key, item]));
+for (const s of stickers.filter((s) => s.kind === "face"))
+  byKey.set(s.key + ":text", { ...s, key: s.key + ":text", caption: true });
 export const stickerFor = (key) => byKey.get(key);
 const glyphs = [
   "M24 1 29 17 46 12 34 25 46 37 29 32 24 48 19 32 2 37 14 25 2 12 19 17Z",
@@ -75,18 +107,18 @@ function art(item, label, accent, ink) {
   )
     .slice(0, 16)
     .join("");
-  const str = xml(p < 2 ? words.toUpperCase() : words);
+  const str = xml(p < 2 || item.kind === "meme" ? words.toUpperCase() : words);
   const sz = Math.min(
     p === 1 ? 23 : 27,
     150 /
       Math.max(
         1,
-        Array.from(p < 2 ? words.toUpperCase() : words).reduce(
-          (n, l) => n + (/[MW@%]|[^ -~]/.test(l) ? 1.12 : 0.76),
-          0,
-        ),
+        Array.from(
+          p < 2 || item.kind === "meme" ? words.toUpperCase() : words,
+        ).reduce((n, l) => n + (/[MW@%]|[^ -~]/.test(l) ? 1.12 : 0.76), 0),
       ),
   );
+  if (item.kind) return pin(item, str, sz, c, t);
   const glint =
     '<path fill="#fff" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>';
   const star = (x, y) =>
@@ -188,4 +220,115 @@ export function stickerSrc(key, label, color, textColor) {
   if (!item) return null;
   const bytes = new TextEncoder().encode(art(item, label, color, textColor));
   return "data:image/svg+xml;base64," + btoa(String.fromCharCode(...bytes));
+}
+
+// Keep the 3:1 image frame used by the released extension. Center a round pin
+// in the transparent area so existing stores keep the same guard and sizing.
+function pin(item, str, sz, c, ink) {
+  const { index: i, kind } = item;
+  const meme = kind === "meme";
+  const x = item.caption ? 0 : 80;
+  const parts = [
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="80" viewBox="0 0 240 80">',
+  ];
+  if (item.caption)
+    parts.push(
+      `<rect x="34" y="12" width="203" height="56" rx="26" fill="${c}" stroke="#241634" stroke-width="3"/><text x="153" y="41" dominant-baseline="central" text-anchor="middle" font-family="Arial,sans-serif" font-weight="900" fill="${ink}" font-size="${sz * 0.91}">${str}</text>`,
+    );
+  parts.push(`<g transform="translate(${x} 0)"><defs>
+ <radialGradient id="base" cx=".43" cy=".33" r=".69"><stop stop-color="white"/><stop offset=".54" stop-color="${c}"/><stop offset="1" stop-color="${meme ? "#140f3e" : i === 7 ? "#5c1278" : "#dc5900"}"/></radialGradient>
+ <linearGradient id="shine" x2="0" y2="1"><stop stop-color="white" stop-opacity=".93"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+ <clipPath id="rim"><circle cx="40" cy="39" r="37"/></clipPath></defs>
+ <circle cx="40" cy="41" r="38" fill="#24172d" opacity=".42"/>
+ <circle cx="40" cy="39" r="37" fill="url(#base)" stroke="#321939" stroke-width="1.8"/>`);
+  if (meme) {
+    const words = str.split(/ +/).filter(Boolean);
+    const lines = [];
+    for (const w of words) {
+      const last = lines.at(-1);
+      if (last && Array.from(last + " " + w).length <= 6)
+        lines[lines.length - 1] += " " + w;
+      else lines.push(w);
+    }
+    const rows = lines.length > 3 ? [str] : lines;
+    parts.push(`<g clip-path="url(#rim)"><g transform="rotate(${i * 31} 40 40)" stroke="#151336" stroke-width="1.3"><rect x="-6" y="-6" width="92" height="92" fill="${c}"/>
+    <path d="M0 0H36L22 25 0 32ZM80 5 51 20 69 41 80 30ZM17 53 37 75 7 85Z" fill="#97ffff" opacity=".8"/>
+    <path d="M0 32 22 25 38 45 17 53ZM36 0H78L51 20 22 25ZM69 41 80 30 84 61 52 59Z" fill="#202375" opacity=".8"/>
+    <path d="M17 53 38 45 52 59 37 75ZM51 20 80 5 78 0H36Z" fill="#ff45cf" opacity=".65"/>
+    <path d="M0 32 17 53 7 85H0ZM37 75 52 59 80 62V83H32Z" fill="#251336"/></g></g>`);
+    rows.forEach((line, j) => {
+      const n = Array.from(line.replace(/&[^;]+;/g, "x")).length;
+      const h = rows.length === 1 ? 28 : rows.length === 2 ? 22 : 16;
+      const w = Math.min(rows.length === 3 && j !== 1 ? 49 : 61, n * h * 0.74);
+      parts.push(
+        `<text x="40" y="${40 + (j - (rows.length - 1) / 2) * h + h * 0.35}" font-family="Impact, Haettenschweiler, Arial Black, sans-serif" font-size="${h}" font-weight="900" text-anchor="middle" stroke="#120b22" stroke-width="3.6" stroke-linejoin="round" paint-order="stroke" fill="${ink}" textLength="${w}" lengthAdjust="spacingAndGlyphs">${line}</text>`,
+      );
+    });
+  } else parts.push(face(i, ink));
+  parts.push(
+    '<ellipse cx="38" cy="18" rx="24" ry="12" fill="url(#shine)" opacity=".68"/><ellipse cx="21" cy="16" rx="5" ry="2" transform="rotate(-34 21 16)" fill="white" opacity=".85"/></g></svg>',
+  );
+  return parts.join("");
+}
+function face(i, ink) {
+  const line = (d, color = ink, width = 4) =>
+    `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const shape = (d, color = ink) => `<path d="${d}" fill="${color}"/>`;
+  const dot = (x, y, r = 4, col = ink) =>
+    `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}"/>`;
+  const pair = (fn) => fn(26) + fn(54);
+  const happy = line("M17 35Q26 19 33 35M47 35Q54 19 63 35");
+  const eyes = pair((x) => dot(x, 32));
+  const smile = line("M23 48Q40 66 57 48");
+  const grin =
+    shape("M17 44H63Q59 65 40 65T17 44") +
+    shape("M21 47H59L55 53H25Z", "white");
+  const heart = (x) =>
+    shape(`M${x} 42c-29-19 -7-27 0-17c7-10 29-2 0 17`, "#ed124d");
+  const wink = dot(26, 32) + line("M47 34Q55 25 62 34");
+  const blush = pair((x) => dot(x === 26 ? 17 : 63, 44, 6, "#ff806b"));
+  const tongue = grin + shape("M34 55H52Q55 71 43 71T34 55", "#ff5479");
+  const goggles =
+    line("M10 27H70") +
+    pair((x) => dot(x, 33, 11) + dot(x, 33, 8, "#fff") + dot(x, 33, 4));
+  const tear = shape(
+    "M17 35Q-1 48 11 52Q19 53 17 35M63 35Q81 48 69 52Q61 53 63 35",
+    "#18adff",
+  );
+  return [
+    happy + grin,
+    eyes + smile,
+    wink + tongue,
+    pair(heart) + smile,
+    shape("M9 24H71V30L67 31Q66 49 46 39L41 30H39L34 39Q14 49 13 31L9 30Z") +
+      line("M19 34L24 29M49 34L54 29", "white", 2) +
+      smile,
+    goggles + grin,
+    happy + grin + tear,
+    shape("M6 6L23 17 11 26ZM74 6 57 17 69 26Z", "#652190") +
+      eyes +
+      line("M17 22L32 28M63 22L48 28") +
+      smile,
+    wink +
+      line("M34 47Q50 50 38 53Q49 58 34 60") +
+      heart(57).replace("42c", "66c"),
+    pair((x) => dot(x, 30, 11, "white") + dot(x, 25)) + line("M33 55H49"),
+    pair((x) => dot(x, 31, 10, "white") + dot(x, 32)) + dot(40, 55, 10),
+    happy + smile + blush,
+    wink + smile,
+    pair(
+      (x) =>
+        `<text x="${x}" y="40" text-anchor="middle" font-size="25" font-weight="900" fill="#17794a">$</text>`,
+    ) + tongue.replace("#ff5479", "#4ccc73"),
+    eyes +
+      line("M15 26L30 21M51 22L64 24M31 55Q40 47 52 52") +
+      shape("M36 66L57 50Q63 47 60 56L50 69Z", "#ffad28"),
+    pair((x) =>
+      shape(`M${x} 16l4 10 11 1-9 7 3 11-9-6-9 6 3-11-9-7 11-1Z`, "#f43e65"),
+    ) + grin,
+    line("M17 30Q24 40 32 30M48 30Q56 40 63 30") + smile,
+    line("M17 24L31 32 17 39M63 24L49 32 63 39") + tongue,
+    eyes + line("M16 20L32 26M48 26L64 20M27 57Q40 44 53 57"),
+    goggles + dot(40, 54, 6) + blush,
+  ][i];
 }
