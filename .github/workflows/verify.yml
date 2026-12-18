@@ -1,7 +1,7 @@
 name: Verify Badge Blitz
 on:
   push:
-    branches: [launch-readiness, main]
+    branches: [main]
   pull_request:
     branches: [main]
 permissions:
@@ -29,6 +29,29 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: node --check extensions/badge-blitz/assets/badge-blitz.js
       - run: docker build -t badge-blitz-check .
+      - name: Test container startup and migrations on disposable PostgreSQL
+        run: |
+          set -eu
+          docker network create bb-ci
+          docker run -d --name bb-db --network bb-ci -e POSTGRES_PASSWORD=test-only postgres:16-alpine
+          for attempt in {1..30}; do
+            if docker exec bb-db pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 1
+          done
+          db=postgresql://postgres:test-only@bb-db:5432/postgres
+          docker run -d --name bb-smoke --network bb-ci -p 127.0.0.1:3000:3000 \
+            -e DATABASE_URL="$db" -e DIRECT_URL="$db" -e SHOPIFY_API_KEY=local \
+            -e SHOPIFY_API_SECRET=test-only -e SHOPIFY_APP_URL=https://example.com \
+            -e SCOPES=read_products,read_inventory badge-blitz-check
+          for attempt in {1..40}; do
+            if curl -fsS --max-time 3 http://127.0.0.1:3000/health | grep -q '"db":"ok"'; then
+              curl -fsS http://127.0.0.1:3000/privacy > /dev/null
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs bb-smoke
+          exit 1
       - name: Require successful production dependency check
         if: steps.audit.outcome != 'success'
         run: exit 1
