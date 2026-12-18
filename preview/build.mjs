@@ -16,7 +16,7 @@ const result = await build({
 const files = new Map(
   result.outputFiles.map((f) => ["/" + f.path.split("/").pop(), f.contents]),
 );
-for (const filename of ["placehorder.jpg", "logo.png"])
+for (const filename of ["placehorder.jpg", "mark.webp", "hill.jpg"])
   files.set("/" + filename, readFileSync("public/" + filename));
 files.set(
   "/",
@@ -24,7 +24,8 @@ files.set(
 );
 let js = Buffer.from(files.get("/preview.js")).toString();
 for (const [name, type] of [
-  ["logo.png", "png"],
+  ["mark.webp", "webp"],
+  ["hill.jpg", "jpeg"],
   ["placehorder.jpg", "jpeg"],
 ]) {
   js = js.replaceAll(
@@ -46,4 +47,4 @@ const html = files
     '<script src="/preview.js"></script>',
     () => "<script>" + js.replace(/<\/script/gi, "<\\/script") + "</script>",
   );
-writeFileSync("build/Badge-Blitz-Preview.html", html);
+writeFileSync("build/Badge-Blitz-Studio.html", html);
