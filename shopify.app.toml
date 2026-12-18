@@ -8,6 +8,10 @@ embedded = true
 [build]
 automatically_update_urls_on_dev = true
 
+[network_access]
+# Shopify serves the theme assets and the same-origin /apps/badge-blitz proxy.
+allowed_sources = []
+
 [app_proxy]
 url = "https://badge-blitz-production.up.railway.app"
 subpath = "badge-blitz"
