@@ -1115,7 +1115,7 @@ function CustomBadgeBuilder({ extra, shop, disabled, previewImage, onImageChange
   const selected = stickerFor(iconDataUrl);
   function pickSticker(item) {
     if ((editingBadge || isDirty) && !window.confirm("Replace the current design in the editor? Saved badges stay unchanged until you save.")) return false;
-    setShape("SQUARE"); setSize(15); setLabel(item.label); setColor(item.color);
+    setShape("SQUARE"); setSize(item.kind==="meme" ? 24 : item.kind==="face" ? 19 : 15); setLabel(item.label); setColor(item.color);
     setTextColor(item.textColor); setEdgeStyle("SMOOTH"); setSnappedCorner(null);
     setPos({x:25,y:16}); setIconDataUrl(item.key); setGradientEnabled(false);
     setShadowStyle("none"); setBorderWidth(0); setAnimEffect("none"); setSlideIn(false);
@@ -1355,7 +1355,14 @@ function CustomBadgeBuilder({ extra, shop, disabled, previewImage, onImageChange
 
           {/* Label */}
           <div>
-            {label_("Label")}
+            {selected?.kind === "face" && <div style={{marginBottom:12}}>
+              {label_("Emoji style")}
+              <div style={{display:"flex",gap:8}}>
+                {chip(!selected.caption,()=>setIconDataUrl("face1:"+selected.index),"Icon only")}
+                {chip(selected.caption,()=>setIconDataUrl("face1:"+selected.index+":text"),"Icon + caption")}
+              </div>
+            </div>}
+            {label_(selected?.kind === "face" && !selected.caption ? "Accessible label (hidden on image)" : selected?.kind === "meme" ? "Meme caption" : "Label")}
             <select
               defaultValue=""
               onChange={(e) => { if (e.target.value) setLabel(selected ? Array.from(e.target.value).slice(0,16).join("") : e.target.value); e.target.value = ""; }}
@@ -1396,7 +1403,7 @@ function CustomBadgeBuilder({ extra, shop, disabled, previewImage, onImageChange
 
           {/* Text color */}
           <div>
-            {label_("Text color")}
+            {label_(selected?.kind === "face" ? "Emoji ink" : "Text color")}
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               {["#FFFFFF", "#000000"].map((c) => (
                 <button key={c} onClick={() => setTextColor(c)} style={{ width: 24, height: 24, borderRadius: "50%", background: c, border: textColor === c ? `2px solid ${t.swatchActive}` : `2px solid ${t.swatchInactive}`, cursor: "pointer", padding: 0 }} />
