@@ -25,7 +25,7 @@ import db from "../db.server";
 
 // ── Loader ──────────────────────────────────────────────────
 export async function loader({ request }) {
-  const { session, billing, admin } = await authenticate.admin(request);
+  const { session, billing } = await authenticate.admin(request);
   const { shop } = session;
 
   // Sync billing status from Shopify on every dashboard load
@@ -48,37 +48,8 @@ export async function loader({ request }) {
     orderBy: [{ priority: "desc" }, { createdAt: "desc" }],
   });
 
-  // Fetch total product count + theme extension status in parallel (both non-critical)
-  const EXT_UUID = process.env.SHOPIFY_EXTENSION_UUID || "86fc0778-a9dd-715e-0846-a6675c2c69544ed3fb6a";
-  let totalProductCount = null;
-  let themeExtensionEnabled = null;
-  try {
-    const [countRes, themeRes] = await Promise.all([
-      admin.graphql(`#graphql query { productsCount { count } }`),
-      admin.graphql(`#graphql
-        query {
-          themes(first: 5, roles: [MAIN]) {
-            nodes {
-              id
-              role
-              files(filenames: ["config/settings_data.json"]) {
-                nodes { body { ... on OnlineStoreThemeFileBodyText { content } } }
-              }
-            }
-          }
-        }
-      `),
-    ]);
-    const countJson = await countRes.json();
-    totalProductCount = countJson.data?.productsCount?.count ?? null;
-
-    const themeJson = await themeRes.json();
-    const mainTheme = themeJson.data?.themes?.nodes?.find((t) => t.role === "MAIN");
-    const settingsContent = mainTheme?.files?.nodes?.[0]?.body?.content;
-    if (settingsContent) {
-      themeExtensionEnabled = settingsContent.includes(EXT_UUID);
-    }
-  } catch { /* non-critical */ }
+  // Open the embed directly without requesting access to read theme files.
+  const themeEditorUrl = `https://${shop}/admin/themes/current/editor?context=apps&template=product&activateAppId=${process.env.SHOPIFY_API_KEY}/app-embed`;
 
   return data({
     shop,
@@ -86,8 +57,7 @@ export async function loader({ request }) {
     badges,
     canCancelTest: Boolean(testId),
     badgeCount: badges.length,
-    totalProductCount,
-    themeExtensionEnabled,
+    themeEditorUrl,
   });
 }
 
@@ -2148,7 +2118,7 @@ function FeaturedBadges({ disabled }) {
 const CARD_SLIDE_OFFSET = { LEFT: "translateX(-300%)", RIGHT: "translateX(300%)", TOP: "translateY(-300%)", BOTTOM: "translateY(300%)" };
 
 // ── OnboardingChecklist ───────────────────────────────────────
-function OnboardingChecklist({ shop, themeExtensionEnabled }) {
+function OnboardingChecklist({ themeEditorUrl }) {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
@@ -2159,11 +2129,10 @@ function OnboardingChecklist({ shop, themeExtensionEnabled }) {
 
   if (dismissed) return null;
 
-  const hasBadges = false; // always false when shown (we only render this from the empty state)
   const steps = [
-    { done: hasBadges, label: "Create your first badge", hint: "Use the builder above and click \"Create custom badge\"." },
-    { done: themeExtensionEnabled === true, label: "Enable the Badge Blitz theme extension", hint: "Go to your theme customizer → App embeds → turn on Badge Blitz.", link: `https://${shop}/admin/themes/current/editor?context=apps` },
-    { done: hasBadges && themeExtensionEnabled === true, label: "Go live 🎉", hint: "Your badges will appear on product cards across your store automatically." },
+    { label: "Create your first badge", hint: "Choose a template or customize a label in the builder above." },
+    { label: "Enable Badge Blitz", hint: "In App embeds, turn on Badge Blitz and click Save.", link: themeEditorUrl },
+    { label: "Check your storefront", hint: "Open a product that matches your targeting and check the badge on desktop and mobile." },
   ];
 
   return (
@@ -2180,19 +2149,16 @@ function OnboardingChecklist({ shop, themeExtensionEnabled }) {
           <div key={i} style={{ display: "flex", gap: 14, alignItems: "flex-start" }}>
             <div style={{
               width: 24, height: 24, borderRadius: "50%", flexShrink: 0, marginTop: 1,
-              background: s.done ? "#000" : "#f4f4f5",
-              border: s.done ? "none" : "1.5px solid #d1d5db",
+              background: "#f4f4f5",
+              border: "1.5px solid #d1d5db",
               display: "flex", alignItems: "center", justifyContent: "center",
             }}>
-              {s.done
-                ? <span style={{ color: "#fff", fontSize: 12 }}>✓</span>
-                : <span style={{ color: "#aaa", fontSize: 11, fontWeight: 700 }}>{i + 1}</span>
-              }
+              <span style={{ color: "#555", fontSize: 11, fontWeight: 700 }}>{i + 1}</span>
             </div>
             <div>
-              <div style={{ fontWeight: 600, fontSize: 13, color: s.done ? "#aaa" : "#111", textDecoration: s.done ? "line-through" : "none" }}>{s.label}</div>
+              <div style={{ fontWeight: 600, fontSize: 13, color: "#111", textDecoration: "none" }}>{s.label}</div>
               <div style={{ fontSize: 12, color: "#888", marginTop: 2 }}>{s.hint}</div>
-              {s.link && !s.done && (
+              {s.link && (
                 <a href={s.link} target="_blank" rel="noreferrer" style={{ fontSize: 12, color: "#000", fontWeight: 600, marginTop: 4, display: "inline-block" }}>Open theme editor →</a>
               )}
             </div>
@@ -2698,7 +2664,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
 // ── Dashboard ────────────────────────────────────────────────
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { shop, plan, canCancelTest, badges, badgeCount, themeExtensionEnabled } = useLoaderData();
+  const { shop, plan, canCancelTest, badges, badgeCount, themeEditorUrl } = useLoaderData();
   const fetcher = useFetcher();
   const syncFetcher = useFetcher();
   const [previewImage, setPreviewImage] = useState(null);
@@ -2779,8 +2745,8 @@ export default function Dashboard() {
               </p>
 
               <p style={{ fontSize: 15, lineHeight: 1.65, color: "#555", margin: "0 0 28px" }}>
-                No theme editing required. Enable the app embed once in your theme customizer
-                and badges appear automatically across collection pages, product pages, and search results.
+                <a href={themeEditorUrl} target="_blank" rel="noreferrer">Open theme editor</a> and enable Badge Blitz under App embeds, then click Save.
+                Check a matching product on your storefront. For help, <a href="mailto:lk3maxxed@gmail.com">contact support</a>.
               </p>
 
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
@@ -2833,18 +2799,6 @@ export default function Dashboard() {
             </Banner>
           </Layout.Section>
         )}
-        {themeExtensionEnabled === false && (
-          <Layout.Section>
-            <Banner
-              title="Badge Blitz theme extension is not enabled"
-              tone="warning"
-              action={{ content: "Open theme editor", url: `https://${shop}/admin/themes/current/editor?context=apps`, target: "_blank" }}
-            >
-              Your badges won&apos;t appear on your storefront until you enable the app embed in your theme customizer under App embeds.
-            </Banner>
-          </Layout.Section>
-        )}
-
         {/* Featured Badges */}
         <Layout.Section>
           <div id="featured-badges">
@@ -2883,7 +2837,7 @@ export default function Dashboard() {
               </InlineStack>
 
               {badges.length === 0 ? (
-                <OnboardingChecklist shop={shop} themeExtensionEnabled={themeExtensionEnabled} />
+                <OnboardingChecklist themeEditorUrl={themeEditorUrl} />
               ) : (
                 <InlineGrid columns={{ xs: 2, sm: 3, md: 3 }} gap="400">
                   {badges.map((badge, idx) => (
@@ -2962,7 +2916,7 @@ CustomBadgeBuilder.propTypes = {
 ProductBadgeManager.propTypes = { badges: PropTypes.arrayOf(badgeProps).isRequired, isPro: PropTypes.bool };
 FeaturedBadgePreview.propTypes = {preset: badgeProps.isRequired};
 FeaturedBadges.propTypes = {disabled: PropTypes.bool};
-OnboardingChecklist.propTypes = {shop: PropTypes.string.isRequired, themeExtensionEnabled: PropTypes.bool};
+OnboardingChecklist.propTypes = {themeEditorUrl: PropTypes.string};
 MyBadgeCard.propTypes = {
   badge: badgeProps.isRequired, previewImage: PropTypes.string, fetcher: PropTypes.object.isRequired,
   onEdit: PropTypes.func.isRequired, isFirst: PropTypes.bool, isLast: PropTypes.bool,
