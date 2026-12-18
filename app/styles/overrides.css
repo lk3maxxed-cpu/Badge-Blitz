@@ -335,3 +335,72 @@
     flex-basis: 150px;
   }
 }
+
+/* Keep both workspace buttons together when Shopify narrows the app frame. */
+@media (max-width: 840px) {
+  .bb-desktop .Polaris-Layout__Section,
+  .bb-desktop .bb-window,
+  .bb-controls > *,
+  .bb-tile,
+  .bb-tile > button,
+  #bb-editor > div > div {
+    min-width: 0;
+  }
+  .bb-brand .bb-switch {
+    flex: 0 1 100%;
+    max-width: 290px;
+    min-width: 0;
+  }
+  .bb-switch button {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+  }
+  .bb-brand strong,
+  #my-badges,
+  #bb-editor h2 {
+    overflow-wrap: anywhere;
+  }
+  .bb-controls,
+  #featured-badges div[style*="grid-template-columns"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  .bb-tools,
+  .bb-tabs {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #bb-editor {
+    padding: 14px !important;
+  }
+  #bb-editor > div:first-child {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  #bb-editor > div:first-child > button {
+    margin-left: 0 !important;
+  }
+  #bb-editor :is(select, input, button),
+  .bb-tile img {
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+}
+@media (max-width: 480px) {
+  .bb-window, #my-badges {
+    padding: 12px;
+  }
+  .bb-brand {
+    gap: 12px;
+  }
+  .bb-tools > *, .bb-tabs button {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .bb-controls input:not([type="range"]),
+  .bb-controls select {
+    font-size: 16px !important;
+  }
+}
