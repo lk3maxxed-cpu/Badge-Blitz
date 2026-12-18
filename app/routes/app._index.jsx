@@ -1,3 +1,4 @@
+import { guardBadge, fitBadge } from "../../extensions/badge-blitz/assets/badge-blitz.js";
 import PropTypes from "prop-types";
 // app/routes/app._index.jsx
 // Badge Blitz — Main Dashboard
@@ -685,6 +686,22 @@ function shadowCSS(shadowStyle, color) {
   return "none";
 }
 
+// Run after React applies style changes, including switching between badge shapes.
+function useBadgeGuard(shape, effect, x, y) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    if (ref.current) return guardBadge(ref.current, shape, effect, x, y);
+  });
+  return ref;
+}
+
+function safePosition(frame, el, shape, effect, x, y) {
+  if (!el || !frame?.clientWidth || !frame.clientHeight) return { x, y };
+  const w = frame.clientWidth, h = frame.clientHeight;
+  const fit = fitBadge(w, h, el.offsetWidth, el.offsetHeight, shape, effect, x, y);
+  return { x: fit.x * 100 / w, y: fit.y * 100 / h };
+}
+
 function buildBadgeStyle({ color, textColor, shape, edgeStyle, size, px, py, gradientEnabled, gradientColorEnd, gradientDirection, cpCorner, cpExpanded, fontFamily, textTransform, borderWidth, borderColor, shadowStyle }) {
   const isCircle = shape === "CIRCLE";
   const isBar = shape === "BAR";
@@ -875,6 +892,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
   // Populate builder state when an existing badge is loaded for editing
   useEffect(() => {
     if (!editingBadge) return;
+    setSnappedCorner(null);
     setLabel(editingBadge.label || "My Badge");
     setColor(editingBadge.color || "#000000");
     setTextColor(editingBadge.textColor || "#FFFFFF");
@@ -947,7 +965,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
       s.textContent = [
         "@keyframes bb-marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}",
         "@keyframes bb-pulse{0%,100%{transform:translate(-50%,-50%) scale(1)}50%{transform:translate(-50%,-50%) scale(1.12)}}",
-        "@keyframes bb-pulse-bar{0%,100%{transform:translateY(-50%) scale(1)}50%{transform:translateY(-50%) scale(1.04)}}",
+        "@keyframes bb-pulse-bar{0%,100%{transform:translateY(-50%) scale(1)}50%{transform:translateY(-50%) scaleY(1.12)}}",
         "@keyframes bb-glow{0%,100%{opacity:1;filter:brightness(1)}50%{opacity:0.85;filter:brightness(1.35)}}",
         "@keyframes bb-shimmer{0%{background-position:200% center}100%{background-position:-200% center}}",
       ].join("\n");
@@ -955,21 +973,14 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
     }
   }, []);
 
-  // Reset position state when switching shapes
-  useEffect(() => {
-    if (shape === "BAR") {
-      setPos({ x: 50, y: 10 });
-      setSnappedCorner(null);
-    } else if (shape === "CORNER_POP") {
-      setSnappedCorner("TL"); // default top-left
-    } else {
-      // PILL / SQUARE / CIRCLE / RIBBON — snap to top-left area on shape change
-      setPos({ x: 12, y: 12 });
-      setSnappedCorner(null);
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shape]);
-  const badgeRef = useRef(null);
+  // Only a deliberate shape selection may reset a saved position.
+  function chooseShape(next) {
+    if (shape === next) return;
+    setShape(next);
+    setSnappedCorner(next === "CORNER_POP" ? "TL" : null);
+    setPos(next === "BAR" ? { x: 50, y: 10 } : { x: 12, y: 12 });
+  }
+  const badgeRef = useBadgeGuard(shape, animEffect, pos.x, pos.y);
   const [snappedCorner, setSnappedCorner] = useState("TL");
 
   const handleMouseDown = useCallback((e) => {
@@ -982,84 +993,43 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
   const handleMouseMove = useCallback((e) => {
     if (!dragging || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const cW = containerRef.current.offsetWidth;
-    const cH = containerRef.current.offsetHeight;
-    const bW = badgeRef.current ? badgeRef.current.offsetWidth  : 0;
-    const bH = badgeRef.current ? badgeRef.current.offsetHeight : 0;
-    const margin = 8;
-    const minX = ((margin + bW / 2) / cW) * 100;
-    const maxX = ((cW - margin - bW / 2) / cW) * 100;
-    const minY = ((margin + bH / 2) / cH) * 100;
-    const maxY = ((cH - margin - bH / 2) / cH) * 100;
-    const y = Math.max(minY, Math.min(maxY, ((e.clientY - rect.top) / rect.height) * 100));
-    if (shape === "BAR") {
-      setPos((prev) => ({ ...prev, y }));
-    } else {
-      const x = Math.max(minX, Math.min(maxX, ((e.clientX - rect.left) / rect.width) * 100));
-      setPos({ x, y });
-    }
-  }, [dragging, shape]);
+    setPos(safePosition(containerRef.current, badgeRef.current, shape, animEffect,
+      (e.clientX - rect.left) * 100 / rect.width, (e.clientY - rect.top) * 100 / rect.height));
+  }, [dragging, shape, animEffect, badgeRef]);
 
   const handleMouseUp = useCallback(() => setDragging(false), []);
 
   // 3D tilt: track mouse over the preview container and tilt the badge element
   const handle3DMouseMove = useCallback((e) => {
-    if (animEffect !== "3d" || !badgeRef.current || !containerRef.current) return;
+    if (shape === "CORNER_POP" || shape === "BAR" || animEffect !== "3d" || !badgeRef.current || !containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     const dx = (e.clientX - cx) / (rect.width / 2);   // -1 to 1
     const dy = (e.clientY - cy) / (rect.height / 2);
-    const rotY =  dx * 22;
-    const rotX = -dy * 22;
-    badgeRef.current.style.transform = `translate(-50%,-50%) perspective(400px) rotateY(${rotY}deg) rotateX(${rotX}deg) scale(1.05)`;
+    const rotY =  Math.max(-1, Math.min(1, dx)) * 22;
+    const rotX = -Math.max(-1, Math.min(1, dy)) * 22;
+    badgeRef.current.style.transform = `translate(-50%,-50%) rotateY(${rotY}deg) rotateX(${rotX}deg) scale(1.05)`;
     badgeRef.current.style.transition = "transform 0.05s linear";
-  }, [animEffect]);
+  }, [animEffect, shape, badgeRef]);
 
   const handle3DMouseLeave = useCallback(() => {
-    if (animEffect !== "3d" || !badgeRef.current) return;
+    if (shape === "CORNER_POP" || shape === "BAR" || animEffect !== "3d" || !badgeRef.current) return;
     badgeRef.current.style.transform = "translate(-50%,-50%)";
     badgeRef.current.style.transition = "transform 0.35s ease";
-  }, [animEffect]);
+  }, [animEffect, shape, badgeRef]);
 
   // Snap to corner (regular badges) or top/bottom edge (BAR), keeping badge fully inside the frame
   const snapToCorner = useCallback((key) => {
-    const container = containerRef.current;
-    const badge = badgeRef.current;
-    if (!container || !badge) return;
-    const cW = container.offsetWidth;
-    const cH = container.offsetHeight;
-    const bW = badge.offsetWidth;
-    const bH = badge.offsetHeight;
-    const margin = 8;
-
-    let newPos;
-    if (key === "TOP") {
-      newPos = { x: 50, y: (bH / 2 / cH) * 100 };
-    } else if (key === "BOT") {
-      newPos = { x: 50, y: ((cH - bH / 2) / cH) * 100 };
-    } else {
-      // Badge is centered on (x%, y%) via translate(-50%,-50%), so safe range:
-      const xLeft  = ((margin + bW / 2) / cW) * 100;
-      const xRight = ((cW - margin - bW / 2) / cW) * 100;
-      const yTop   = ((margin + bH / 2) / cH) * 100;
-      const yBot   = ((cH - margin - bH / 2) / cH) * 100;
-      const corners = { TL: { x: xLeft, y: yTop }, TR: { x: xRight, y: yTop }, BL: { x: xLeft, y: yBot }, BR: { x: xRight, y: yBot } };
-      newPos = corners[key];
-    }
-    setPos(newPos);
+    const x = key.endsWith("R") ? 100 : 0;
+    const y = key.startsWith("B") ? 100 : 0;
+    setPos(safePosition(containerRef.current, badgeRef.current, shape, animEffect, x, y));
     setSnappedCorner(key);
-  }, []);
+  }, [shape, animEffect, badgeRef]);
 
-  // Snap to TL corner on first mount so badge is never clipped by the frame edge
-  useEffect(() => { snapToCorner("TL"); }, []); // eslint-disable-line
-
-  // Re-snap whenever label or size changes so wider text never escapes the frame
   useLayoutEffect(() => {
-    if (!snappedCorner || snappedCorner === "TOP" || snappedCorner === "BOT") return;
-    snapToCorner(snappedCorner);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [label, size]);
+    if (snappedCorner && shape !== "CORNER_POP") snapToCorner(snappedCorner);
+  }, [label, size, snappedCorner, shape, snapToCorner]);
 
   const cpCorner = shape === "CORNER_POP" ? (SNAP_TO_CORNER[snappedCorner] || "TOP_LEFT") : null;
 
@@ -1074,7 +1044,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
 
   // Computes CSS animation style for the badge based on animEffect
   const buildAnimStyle = () => {
-    if (animEffect === "pulse") return { animation: `bb-pulse 1.6s ease-in-out infinite` };
+    if (animEffect === "pulse" && shape !== "CORNER_POP") return { animation: `bb-pulse${shape === "BAR" ? "-bar" : ""} 1.6s ease-in-out infinite` };
     if (animEffect === "glow") return { animation: `bb-glow 2s ease-in-out infinite` };
     if (animEffect === "shimmer") return {
       backgroundImage: `linear-gradient(120deg, ${color} 0%, ${color} 30%, #fff9 50%, ${color} 70%, ${color} 100%)`,
@@ -1192,10 +1162,10 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
             ref={containerRef}
             role="slider" aria-valuenow={Math.round(pos.y)} aria-valuetext={`Horizontal ${Math.round(pos.x)}%, vertical ${Math.round(pos.y)}%`} tabIndex={0} aria-label="Badge preview. Move the badge with the arrow keys."
             onKeyDown={event=>onArrow(event,(x,y)=>{
-              const bound=n=>Math.max(5,Math.min(95,n));
+
               if(shape==="CORNER_POP")return;
               setSnappedCorner(null);
-              setPos(old=>({x:shape==="BAR"?old.x:bound(old.x+x),y:bound(old.y+y)}));
+              setPos(old=>safePosition(containerRef.current,badgeRef.current,shape,animEffect,old.x+x,old.y+y));
             })}
             onPointerMove={(e) => { handleMouseMove(e); handle3DMouseMove(e); }}
             onPointerUp={handleMouseUp}
@@ -1269,7 +1239,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 );
               }
               if (shape === "CORNER_POP") return (
-                <div style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>{badgeContent}</div>
+                <div ref={badgeRef} style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>{badgeContent}</div>
               );
               if (shape === "BAR") return (
                 <div ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
@@ -1438,7 +1408,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               {SHAPES.map((s) => {
                 const lbl = s === "CORNER_POP" ? "Corner Pop" : s.charAt(0) + s.slice(1).toLowerCase();
-                return chip(shape === s, () => setShape(s), lbl);
+                return chip(shape === s, () => chooseShape(s), lbl);
               })}
             </div>
           </div>
@@ -1734,8 +1704,9 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                   fd.append("position", cpCorner);
                 } else {
                   fd.append("position", "");
-                  fd.append("px", pos.x.toFixed(1));
-                  fd.append("py", pos.y.toFixed(1));
+                  const safe = safePosition(containerRef.current, badgeRef.current, shape, animEffect, pos.x, pos.y);
+                  fd.append("px", safe.x.toFixed(1));
+                  fd.append("py", safe.y.toFixed(1));
                 }
                 fd.append("gradientEnabled", String(gradientEnabled));
                 fd.append("gradientColorEnd", gradientColorEnd);
@@ -2007,6 +1978,7 @@ function FeaturedBadgePreview({ preset }) {
   const px = preset.positionX ?? 18;
   const py = preset.positionY ?? 18;
 
+  const badgeRef = useBadgeGuard(preset.shape, preset.animEffect, px, py);
   const badgeStyle = {
     ...buildBadgeStyle({
       color: preset.color, textColor: preset.textColor, shape: preset.shape,
@@ -2021,8 +1993,8 @@ function FeaturedBadgePreview({ preset }) {
     cursor: "default",
   };
 
-  const animStyle = preset.animEffect === "pulse"
-    ? { animation: "bb-pulse 1.6s ease-in-out infinite" }
+  const animStyle = preset.animEffect === "pulse" && preset.shape !== "CORNER_POP"
+    ? { animation: `bb-pulse${preset.shape === "BAR" ? "-bar" : ""} 1.6s ease-in-out infinite` }
     : preset.animEffect === "shimmer"
     ? { backgroundImage: `linear-gradient(120deg,${preset.color} 0%,${preset.color} 30%,#fff9 50%,${preset.color} 70%,${preset.color} 100%)`, backgroundSize: "200% auto", animation: "bb-shimmer 2.4s linear infinite" }
     : {};
@@ -2036,10 +2008,10 @@ function FeaturedBadgePreview({ preset }) {
     : preset.label;
 
   const el = preset.shape === "BAR"
-    ? <div style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</div>
+    ? <div ref={badgeRef} style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</div>
     : preset.shape === "CORNER_POP"
-    ? <div style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</div>
-    : <span style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</span>;
+    ? <div ref={badgeRef} style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</div>
+    : <span ref={badgeRef} style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</span>;
 
   return (
     <div style={{ position: "relative", width: "100%", aspectRatio: "1 / 1", borderRadius: 10, overflow: "hidden", background: "#f0f0f0" }}>
@@ -2291,6 +2263,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
   const _py = badge.positionY != null ? badge.positionY : _fallbackPy;
 
   // Build badge style using the exact same function as the live preview
+  const badgeRef = useBadgeGuard(badge.shape, badge.animEffect, _px, _py);
   const badgeStyle = {
     ...buildBadgeStyle({
       color: badge.color,
@@ -2316,8 +2289,8 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
 
   // Animation style — mirrors buildAnimStyle() in the builder
   const _anim = badge.animEffect || "none";
-  const animStyle = _anim === "pulse"
-    ? { animation: "bb-pulse 1.6s ease-in-out infinite" }
+  const animStyle = _anim === "pulse" && badge.shape !== "CORNER_POP"
+    ? { animation: `bb-pulse${badge.shape === "BAR" ? "-bar" : ""} 1.6s ease-in-out infinite` }
     : _anim === "glow"
     ? { animation: "bb-glow 2s ease-in-out infinite" }
     : _anim === "shimmer"
@@ -2371,17 +2344,17 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
         ...animStyle,
       };
       return (
-        <span style={{ ..._outerStyle, ...visStyle }}>
+        <span ref={badgeRef} style={{ ..._outerStyle, ...visStyle }}>
           <span style={_innerStyle}>{badgeContent}</span>
         </span>
       );
     }
     if (badge.shape === "CORNER_POP") {
-      return <div style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</div>;
+      return <div ref={badgeRef} style={{ ...badgeStyle, ...animStyle }}>{badgeContent}</div>;
     }
     if (badge.shape === "BAR") {
       return (
-        <div style={{ ...badgeStyle, ...animStyle, ...visStyle }}>
+        <div ref={badgeRef} style={{ ...badgeStyle, ...animStyle, ...visStyle }}>
           {badge.scrollingEnabled && !badge.iconDataUrl ? (
             <span style={{ display: "inline-block", whiteSpace: "nowrap", animation: `bb-marquee ${badge.scrollSpeed || 20}s linear infinite` }}>
               {(() => { const seg = badge.label + "\u00a0\u00a0·\u00a0\u00a0"; return seg.repeat(16); })()}
@@ -2390,7 +2363,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
         </div>
       );
     }
-    return <span style={{ ...badgeStyle, ...animStyle, ...visStyle }}>{badgeContent}</span>;
+    return <span ref={badgeRef} style={{ ...badgeStyle, ...animStyle, ...visStyle }}>{badgeContent}</span>;
   })();
 
   return (
