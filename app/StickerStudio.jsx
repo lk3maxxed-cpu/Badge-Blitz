@@ -22,6 +22,14 @@ export function StickerArt({ design, label, color, textColor, size }) {
         display: "block",
         pointerEvents: "none",
         width: size ? size * 9 : "100%",
+        ...(!size && stickerFor(design)?.kind
+          ? {
+              aspectRatio: "1",
+              objectFit: "cover",
+              maxWidth: 96,
+              margin: "auto",
+            }
+          : {}),
         maxWidth: "100%",
         height: "auto",
       }}
@@ -70,7 +78,7 @@ export function StickerStudio({ shop, onPick, current }) {
     <section className="bb-window bb-studio" aria-label="Sticker Studio">
       <div className="bb-line">
         <h2>Sticker Studio</h2>
-        <small>VOL. 01 / 60 DESIGNS</small>
+        <small>VOL. 01 / {stickers.length} DESIGNS</small>
       </div>
       <div className="bb-line bb-tabs">
         {[...packs, "Favorites", "Recent"].map((name, i) => {
@@ -87,7 +95,17 @@ export function StickerStudio({ shop, onPick, current }) {
           );
         })}
       </div>
-      <div className="bb-grid">
+      <div
+        className="bb-grid"
+        style={
+          pack >= 5
+            ? {
+                gridTemplateColumns:
+                  "repeat(auto-fit,minmax(min(100%,128px),1fr))",
+              }
+            : undefined
+        }
+      >
         {items.map((item) => {
           const liked = library.favorites.includes(item.key);
           return (
@@ -95,7 +113,9 @@ export function StickerStudio({ shop, onPick, current }) {
               <button
                 type="button"
                 aria-label={"Customize " + item.label}
-                aria-pressed={current === item.key}
+                aria-pressed={
+                  current === item.key || current === item.key + ":text"
+                }
                 onClick={() => {
                   if (onPick(item))
                     save(
