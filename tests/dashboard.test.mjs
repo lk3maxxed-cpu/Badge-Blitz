@@ -234,3 +234,20 @@ test("Duplicate starts paused and supports bulk activation, priority change and 
   await send({ intent: "delete", badgeId: copy.id });
   assert.deepEqual(rows, [original]);
 });
+test("Studio creates, recolors, edits and removes a sticker without saving SVG", async () => {
+  const fields={shape:"SQUARE",iconDataUrl:"bb1:4-10",label:"Edition",color:"#dd55ff"};
+  await send({intent:"create",...fields});
+  const badgeId=rows[0].id;
+  assert.equal(rows[0].iconDataUrl,fields.iconDataUrl);
+  await send({intent:"update",badgeId,...fields,label:"Rare",color:"#aabbcc"});
+  assert.equal(rows[0].label,"Rare");
+  await send({intent:"duplicate",badgeId});
+  assert.equal(rows[0].label,"Rare");
+  assert.equal(rows[0].active,false);
+  assert.equal(rows[0].iconDataUrl,fields.iconDataUrl);
+  await send({intent:"delete",badgeId:rows[0].id});
+  assert.equal(rows[0].color,"#aabbcc");
+  assert.equal(rows[0].iconDataUrl,fields.iconDataUrl);
+  await send({intent:"delete",badgeId});
+  assert.ok(!rows.some(b=>b.id===badgeId));
+});

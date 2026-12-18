@@ -1,3 +1,5 @@
+import {StickerStudio, StickerArt, stickerStyle} from "../StickerStudio";
+import {stickerFor} from "../lib/stickers";
 import { readPlan } from "../lib/subscription.server.js";
 import { guardBadge, fitBadge } from "../../extensions/badge-blitz/assets/badge-blitz.js";
 import PropTypes from "prop-types";
@@ -249,7 +251,7 @@ async function saveBadgeAction(db,session,formData,intent,badgeId,currentPlan) {
     }
     const rest = { ...src };
     for (const field of ["id", "createdAt", "updatedAt", "syncedTargetIds"]) delete rest[field];
-    await db.badge.create({ data: { ...rest, label: rest.label.slice(0,143) + " (copy)", active: false, priority: 0 } });
+    await db.badge.create({ data: { ...rest, label: stickerFor(rest.iconDataUrl) ? rest.label : rest.label.slice(0,143) + " (copy)", active: false, priority: 0 } });
     return data({ success: true });
   }
 
@@ -787,7 +789,7 @@ function buildBadgeStyle({ color, textColor, shape, edgeStyle, size, px, py, gra
   };
 }
 
-function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadge, onEditDone }) {
+function CustomBadgeBuilder({ extra, shop, disabled, previewImage, onImageChange, editingBadge, onEditDone }) {
   const fetcher = useFetcher();
   const [label, setLabel] = useState("My Badge");
   const [color, setColor] = useState("#000000");
@@ -797,7 +799,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
   const [size, setSize] = useState(12);
   const [pos, setPos] = useState({ x: 12, y: 12 });
   const [dragging, setDragging] = useState(false);
-  const [darkMode, setDarkMode] = useState(true);
+  const [darkMode, setDarkMode] = useState(false);
   const [gradientEnabled, setGradientEnabled] = useState(false);
   const [gradientColorEnd, setGradientColorEnd] = useState("#553C9A");
   const [gradientDirection, setGradientDirection] = useState("to right");
@@ -1110,12 +1112,24 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
     </button>
   );
 
-  return (
-    <div style={{ background: t.bg, borderRadius: 12, padding: 28, boxShadow: t.shadow, transition: "background 0.2s ease" }}>
+  const selected = stickerFor(iconDataUrl);
+  function pickSticker(item) {
+    if ((editingBadge || isDirty) && !window.confirm("Replace the current design in the editor? Saved badges stay unchanged until you save.")) return false;
+    setShape("SQUARE"); setSize(item.kind==="meme" ? 24 : item.kind==="face" ? 19 : 15); setLabel(item.label); setColor(item.color);
+    setTextColor(item.textColor); setEdgeStyle("SMOOTH"); setSnappedCorner(null);
+    setPos({x:25,y:16}); setIconDataUrl(item.key); setGradientEnabled(false);
+    setShadowStyle("none"); setBorderWidth(0); setAnimEffect("none"); setSlideIn(false);
+    setHoverOnly(false); setScrollingEnabled(false); setIsDirty(true);
+    document.getElementById("bb-editor")?.scrollIntoView({block:"start"});
+    return true;
+  }
+  return (<>
+    {extra && <StickerStudio shop={shop} onPick={pickSticker} current={iconDataUrl}/>}
+    <div id="bb-editor" style={{ background: t.bg, borderRadius: 12, padding: 28, boxShadow: t.shadow, transition: "background 0.2s ease" }}>
       <div style={{ marginBottom: 20, display: "flex", alignItems: "flex-start", justifyContent: "space-between" }}>
         <div>
           <Text variant="headingMd" as="h2">
-            <span style={{ color: t.text }}>Build a custom badge</span>
+            <span style={{ color: t.text }}>{editingBadge ? "Edit "+editingBadge.label : selected ? "Customize your sticker" : "Build a custom badge"}</span>
           </Text>
           <Text variant="bodySm">
             <span style={{ color: t.muted }}>Drag the badge anywhere on the preview. Full control over every detail.</span>
@@ -1187,6 +1201,9 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 ? <img src={iconDataUrl} alt="" style={{ width: "1.4em", height: "1.4em", objectFit: "contain", display: "block" }} />
                 : (label || "My Badge");
               const animStyle = buildAnimStyle();
+              if (selected) return <span ref={badgeRef} onPointerDown={handleMouseDown} style={{...badgeStyle,...animStyle,...buildVisStyle(badgeStyle.transform),...stickerStyle}}>
+                <StickerArt design={iconDataUrl} label={label} color={color} textColor={textColor} size={size}/>
+              </span>;
               // ── LINED starburst — two nested elements ──────────────────
               if (shape === "CIRCLE" && edgeStyle === "LINED") {
                 const _d = Math.round(size * 3.8 + 8);
@@ -1296,7 +1313,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
           {/* Icon badge upload */}
           <div style={{ marginTop: 8, display: "flex", alignItems: "center", gap: 6 }}>
             <span style={{ color: t.faint, fontSize: 10, flexShrink: 0 }}>Icon badge:</span>
-            {iconDataUrl ? (
+            {selected ? <button onClick={()=>setIconDataUrl(null)}>Switch to text badge</button> : iconDataUrl ? (
               <>
                 <img src={iconDataUrl} alt="" style={{ width: 18, height: 18, objectFit: "contain", borderRadius: 2 }} />
                 <button onClick={() => iconFileInputRef.current?.click()} style={{ background: t.btnBg, color: t.btnColor, border: `1px solid ${t.btnBorder}`, borderRadius: 3, padding: "2px 7px", fontSize: 10, cursor: "pointer" }}>Change</button>
@@ -1331,17 +1348,24 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
       </div>
 
       {/* ── Controls — 2-column grid ── */}
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" }}>
+      <div className="bb-controls" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 24, alignItems: "start" }}>
 
         {/* Left: Appearance */}
         <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
 
           {/* Label */}
           <div>
-            {label_("Label")}
+            {selected?.kind === "face" && <div style={{marginBottom:12}}>
+              {label_("Emoji style")}
+              <div style={{display:"flex",gap:8}}>
+                {chip(!selected.caption,()=>setIconDataUrl("face1:"+selected.index),"Icon only")}
+                {chip(selected.caption,()=>setIconDataUrl("face1:"+selected.index+":text"),"Icon + caption")}
+              </div>
+            </div>}
+            {label_(selected?.kind === "face" && !selected.caption ? "Accessible label (hidden on image)" : selected?.kind === "meme" ? "Meme caption" : "Label")}
             <select
               defaultValue=""
-              onChange={(e) => { if (e.target.value) setLabel(e.target.value); e.target.value = ""; }}
+              onChange={(e) => { if (e.target.value) setLabel(selected ? Array.from(e.target.value).slice(0,16).join("") : e.target.value); e.target.value = ""; }}
               style={{
                 width: "100%", background: t.inputBg, border: `1px solid ${t.inputBorder}`,
                 borderRadius: 4, padding: "7px 10px", color: t.muted, fontSize: 12,
@@ -1357,9 +1381,10 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 </optgroup>
               ))}
             </select>
+            {selected && <small>Up to 16 characters</small>}
             <input
               value={label}
-              onChange={(e) => setLabel(e.target.value)}
+              onChange={(e) => setLabel(selected ? Array.from(e.target.value).slice(0,16).join("") : e.target.value)}
               placeholder="Badge text"
               style={{ width: "100%", background: t.inputBg, border: `1px solid ${t.inputBorder}`, borderRadius: 4, padding: "8px 10px", color: t.inputColor, fontSize: 13, outline: "none", boxSizing: "border-box" }}
             />
@@ -1378,7 +1403,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
 
           {/* Text color */}
           <div>
-            {label_("Text color")}
+            {label_(selected?.kind === "face" ? "Emoji ink" : "Text color")}
             <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
               {["#FFFFFF", "#000000"].map((c) => (
                 <button key={c} onClick={() => setTextColor(c)} style={{ width: 24, height: 24, borderRadius: "50%", background: c, border: textColor === c ? `2px solid ${t.swatchActive}` : `2px solid ${t.swatchInactive}`, cursor: "pointer", padding: 0 }} />
@@ -1387,6 +1412,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
             </div>
           </div>
 
+          {!selected && <>
           {/* Shape */}
           <div>
             {label_("Shape")}
@@ -1468,6 +1494,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
             </div>
           </div>
 
+          </>}
         </div>
 
         {/* Right: Layout, Behavior, Effects */}
@@ -1613,6 +1640,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
             )}
           </div>
 
+          {!selected && <>
           {/* Border */}
           <div>
             {label_("Border")}
@@ -1640,12 +1668,13 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
             </div>
           </div>
 
+          </>}
           {/* Animation */}
           <div>
             {label_("Animation")}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               {[["none","None"],["pulse","Pulse"],["glow","Glow"],["shimmer","Shimmer"],["3d","3D Tilt"]]
-                .filter(([val]) => !(shape === "BAR" && val === "3d"))
+                .filter(([val]) => !(shape === "BAR" && val === "3d") && !(selected && val === "shimmer"))
                 .map(([val, lbl]) => (
                 <button key={val} onClick={() => setAnimEffect(val)}
                   style={{ padding: "5px 10px", fontSize: 11, borderRadius: 4, border: `1px solid ${animEffect === val ? t.accent : t.border}`, background: animEffect === val ? t.accent : t.btnBg, color: animEffect === val ? t.accentText : t.btnColor, cursor: "pointer" }}>
@@ -1724,7 +1753,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 letterSpacing: "0.2px",
               }}
             >
-              {fetcher.state !== "idle" ? (editingBadge ? "Updating…" : "Saving…") : (editingBadge ? "Update badge" : "Create custom badge")}
+              {fetcher.state !== "idle" ? (editingBadge ? "Updating…" : "Saving…") : (editingBadge ? "Update badge" : selected ? "Create sticker badge" : "Create custom badge")}
             </button>
             {editingBadge && (
               <button
@@ -1736,7 +1765,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                   marginLeft: 8,
                   background: "transparent",
                   border: "1px solid #555",
-                  color: "#ccc",
+                  color: t.text,
                   fontWeight: 600,
                   fontSize: 12,
                   padding: "10px 16px",
@@ -1759,6 +1788,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
         />
       )}
     </div>
+    </>
   );
 }
 
@@ -2061,10 +2091,10 @@ function FeaturedBadges({ disabled }) {
           Featured Badges
         </div>
         <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: "-0.5px", marginBottom: 8 }}>
-          Start with a proven design
+          Start with a classic design
         </div>
         <div style={{ fontSize: 14, color: "#666", maxWidth: 460, margin: "0 auto" }}>
-          Hand-crafted badges used by top-performing stores. One click to add to your collection.
+          One click adds a template to your collection.
         </div>
       </div>
 
@@ -2297,6 +2327,9 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
     : badge.label;
 
   const renderedBadge = (() => {
+    if (stickerFor(badge.iconDataUrl)) return <span ref={badgeRef} style={{...badgeStyle,...animStyle,...visStyle,...stickerStyle}}>
+      <StickerArt design={badge.iconDataUrl} label={badge.label} color={badge.color} textColor={badge.textColor} size={badge.size || 12}/>
+    </span>;
     if (badge.shape === "CIRCLE" && badge.edgeStyle === "LINED") {
       const _d = Math.round((badge.size || 12) * 3.8 + 8);
       const _liningColor = badge.borderColor || "#ffffff";
@@ -2558,23 +2591,25 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
               <div style={{ fontSize: 10, color: "#b45309", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 4, padding: "4px 8px", marginBottom: 8 }}>
                 Times are in <strong>UTC</strong>. Your store&apos;s local timezone may differ.
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 205px), 1fr))", gap: 8, marginBottom: 8 }}>
                 <div>
                   <div style={{ fontSize: 10, color: "#888", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 4 }}>Start (UTC)</div>
                   <input
                     type="datetime-local"
+                    aria-label="Start (UTC)"
                     value={schedStartsAt}
                     onChange={(e) => setSchedStartsAt(e.target.value)}
-                    style={{ width: "100%", border: "1px solid #e1e3e5", borderRadius: 4, padding: "5px 6px", fontSize: 11, boxSizing: "border-box", color: "#333" }}
+                    style={{ width: "100%", minWidth: 0, border: "1px solid #e1e3e5", borderRadius: 4, padding: "5px 6px", fontSize: 11, boxSizing: "border-box", color: "#333" }}
                   />
                 </div>
                 <div>
                   <div style={{ fontSize: 10, color: "#888", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.4px", marginBottom: 4 }}>End (UTC)</div>
                   <input
                     type="datetime-local"
+                    aria-label="End (UTC)"
                     value={schedEndsAt}
                     onChange={(e) => setSchedEndsAt(e.target.value)}
-                    style={{ width: "100%", border: "1px solid #e1e3e5", borderRadius: 4, padding: "5px 6px", fontSize: 11, boxSizing: "border-box", color: "#333" }}
+                    style={{ width: "100%", minWidth: 0, border: "1px solid #e1e3e5", borderRadius: 4, padding: "5px 6px", fontSize: 11, boxSizing: "border-box", color: "#333" }}
                   />
                 </div>
               </div>
@@ -2587,7 +2622,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
                     onChange={(e) => setSchedCountdown(e.target.checked)}
                     style={{ accentColor: "#111" }}
                   />
-                  <span style={{ fontSize: 11, color: "#444" }}>Show live countdown on badge</span>
+                  <span style={{ fontSize: 11, color: "#444" }}>{stickerFor(badge.iconDataUrl) ? "Replace sticker with countdown while scheduled" : "Show live countdown on badge"}</span>
                 </label>
               )}
 
@@ -2674,15 +2709,27 @@ export default function Dashboard() {
   const atLimit = !isPro && badgeCount >= 3;
   const isSyncing = syncFetcher.state !== "idle";
   const syncResult = syncFetcher.data;
+  const modeKey = "bb:mode:" + shop;
+  const [extra, setExtra] = useState(true);
+  useEffect(() => {
+    try { setExtra(localStorage.getItem(modeKey) !== "basic"); }
+    catch { setExtra(true); }
+  }, [modeKey]);
+  function chooseMode(next) {
+    setExtra(next);
+    try { localStorage.setItem(modeKey, next ? "extra" : "basic"); }
+    catch { /* The switch still works with browser storage disabled. */ }
+  }
 
   return (
+    <div className={extra ? "bb-desktop bb-extra" : "bb-desktop bb-basic"} style={extra ? {backgroundImage:'url("/hill.jpg")'} : undefined}>
     <Page
       title="Badge Blitz"
       subtitle={`${shop} · ${isPro ? "Pro Plan" : "Free Plan"}`}
       primaryAction={{
         content: editingBadge ? "Continue editing" : "Create Badge",
         onAction: () => {
-          builderRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+          (editingBadge ? document.getElementById("bb-editor") : builderRef.current)?.scrollIntoView({ block: "start" });
         },
         disabled: atLimit && !editingBadge,
       }}
@@ -2699,77 +2746,19 @@ export default function Dashboard() {
         {fetcher.state === "idle" && fetcher.data?.error && (
           <Layout.Section><Banner tone="critical">{fetcher.data.error}</Banner></Layout.Section>
         )}
-        {/* Intro section */}
         <Layout.Section>
-          <div style={{
-            borderRadius: 12,
-            border: "1px solid #e1e3e5",
-            padding: "40px 48px",
-            background: "#fafafa",
-            boxShadow: "0 2px 8px rgba(0,0,0,0.06)",
-            position: "relative",
-            overflow: "hidden",
-          }}>
-            {/* Logo — top right */}
-            <img
-              src="/logo.png"
-              alt="Badge Blitz"
-              style={{
-                position: "absolute",
-                top: 24,
-                right: 32,
-                width: 96,
-                height: 96,
-                objectFit: "contain",
-                opacity: 0.92,
-                pointerEvents: "none",
-                userSelect: "none",
-              }}
-            />
-
-            <div style={{ maxWidth: 600 }}>
-              <div style={{ marginBottom: 8 }}>
-                <span style={{ background: "#000", color: "#fff", fontSize: 11, fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase", padding: "3px 10px" }}>
-                  Product Badges
-                </span>
-              </div>
-
-              <h2 style={{ fontSize: 32, fontWeight: 800, lineHeight: 1.15, margin: "16px 0 12px", letterSpacing: "-0.5px", color: "#000" }}>
-                Put the right badge on<br />the right product.
-              </h2>
-
-              <p style={{ fontSize: 15, lineHeight: 1.65, color: "#555", margin: "0 0 12px" }}>
-                Badge Blitz lets you overlay sale tags, new arrival labels, low stock alerts,
-                and fully custom badges directly onto your product images — everywhere they appear
-                in your store.
-              </p>
-
-              <p style={{ fontSize: 15, lineHeight: 1.65, color: "#555", margin: "0 0 28px" }}>
-                <a href={themeEditorUrl} target="_blank" rel="noreferrer">Open theme editor</a> and enable Badge Blitz under App embeds, then click Save.
-                Check a matching product on your storefront. For help, <a href="mailto:lk3maxxed@gmail.com">contact support</a>.
-              </p>
-
-              <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                <a
-                  href="#featured-badges"
-                  style={{ display: "inline-block", background: "#000", color: "#fff", fontWeight: 700, fontSize: 13, padding: "11px 22px", textDecoration: "none", letterSpacing: "0.2px" }}
-                >
-                  Browse featured badges
-                </a>
-                <a
-                  href="#my-badges"
-                  style={{ display: "inline-block", background: "#fff", color: "#000", fontWeight: 700, fontSize: 13, padding: "11px 22px", textDecoration: "none", letterSpacing: "0.2px", border: "1.5px solid #000" }}
-                >
-                  Browse my badges
-                </a>
-                <a
-                  href="#custom-builder"
-                  style={{ display: "inline-block", background: "#fff", color: "#000", fontWeight: 700, fontSize: 13, padding: "11px 22px", textDecoration: "none", letterSpacing: "0.2px", border: "1.5px solid #000" }}
-                >
-                  Build a custom badge
-                </a>
-              </div>
+          <div className="bb-window bb-brand bb-line">
+            <img src="/mark.webp" width="76" height="76" alt="BB"/>
+            <div><small>LUMENATION STUDIOS</small><strong>{extra ? "Give your storefront personality." : "Product badges"}</strong></div>
+            <div className="bb-switch" role="group" aria-label="Workspace style">
+              <button type="button" aria-pressed={!extra} onClick={()=>chooseMode(false)}>Basic</button>
+              <button type="button" aria-pressed={extra} onClick={()=>chooseMode(true)}>Extra <span aria-hidden="true">✦</span></button>
             </div>
+          </div>
+          <div className="bb-tools bb-line">
+            <button onClick={()=>document.getElementById("my-badges")?.scrollIntoView()}>My badges ({badgeCount})</button>
+            {themeEditorUrl && <a href={themeEditorUrl} target="_blank" rel="noreferrer">Open theme editor ↗</a>}
+            <a href="mailto:lk3maxxed@gmail.com">Support</a>
           </div>
         </Layout.Section>
 
@@ -2799,22 +2788,21 @@ export default function Dashboard() {
             </Banner>
           </Layout.Section>
         )}
-        {/* Featured Badges */}
-        <Layout.Section>
-          <div id="featured-badges">
-            <FeaturedBadges disabled={atLimit} />
-          </div>
-        </Layout.Section>
 
         {/* Custom badge builder */}
         <Layout.Section>
           <div id="custom-builder" ref={builderRef}>
             <BuilderErrorBoundary>
-              <CustomBadgeBuilder disabled={atLimit && !editingBadge} previewImage={previewImage} onImageChange={setPreviewImage} editingBadge={editingBadge} onEditDone={() => setEditingBadge(null)} />
+              <CustomBadgeBuilder extra={extra} shop={shop} disabled={atLimit && !editingBadge} previewImage={previewImage} onImageChange={setPreviewImage} editingBadge={editingBadge} onEditDone={() => setEditingBadge(null)} />
             </BuilderErrorBoundary>
           </div>
         </Layout.Section>
-
+        <Layout.Section>
+          <details className="bb-window" id="featured-badges">
+            <summary>Classic badge templates</summary>
+            <FeaturedBadges disabled={atLimit}/>
+          </details>
+        </Layout.Section>
         {/* My Badges gallery */}
         <Layout.Section>
           <div id="my-badges">
@@ -2850,7 +2838,7 @@ export default function Dashboard() {
                       isLast={idx === badges.length - 1}
                       onEdit={(b) => {
                         setEditingBadge(b);
-                        builderRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        document.getElementById("bb-editor")?.scrollIntoView({ block:"start" });
                       }}
                     />
                   ))}
@@ -2868,6 +2856,7 @@ export default function Dashboard() {
         <Box minHeight="400px" />
       </Layout>
     </Page>
+    </div>
   );
 }
 
@@ -2910,6 +2899,8 @@ const badgeProps = PropTypes.shape({
 CropModal.propTypes = {src: PropTypes.string.isRequired, onApply: PropTypes.func.isRequired, onCancel: PropTypes.func.isRequired};
 BuilderErrorBoundary.propTypes = {children: PropTypes.node};
 CustomBadgeBuilder.propTypes = {
+  extra: PropTypes.bool.isRequired,
+  shop: PropTypes.string.isRequired,
   disabled: PropTypes.bool, previewImage: PropTypes.string, onImageChange: PropTypes.func.isRequired,
   editingBadge: badgeProps, onEditDone: PropTypes.func.isRequired,
 };

@@ -1,3 +1,4 @@
+import { stickerSrc } from "../app/lib/stickers.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -118,6 +119,10 @@ test(
         color: "#111111",
         textColor: "#ffffff",
       }));
+      badges.push({
+        shape:"SQUARE",size:24,targetType:"ALL",label:"New drop",positionX:0,positionY:100,
+        sticker:true,iconDataUrl:stickerSrc("bb1:0-0","New drop"),color:"#ffffff",textColor:"#111111"
+      });
       const file = dir + "/products/item";
       const html = `<!doctype html><style>${css}
     .product-media-container,.card__inner {position:relative;width:160px;height:180px}</style>
@@ -131,7 +136,9 @@ test(
       const overlays=document.querySelectorAll(".bb-overlay");
       if(overlays.length!==2) return document.body.dataset.result="count-"+overlays.length;
       for(const overlay of overlays){
-        if(overlay.children.length!==6) return document.body.dataset.result="missing";
+        if(overlay.children.length!==7) return document.body.dataset.result="missing";
+        const art=overlay.querySelector('img[alt="New drop"]');
+        if(!art?.naturalWidth || art.clientWidth<100) return document.body.dataset.result="art";
         const a=overlay.getBoundingClientRect();
         for(const b of overlay.children){
           const r=b.getBoundingClientRect(),gap=["BAR","CORNER_POP"].includes(b.dataset.shape)?-.6:7;

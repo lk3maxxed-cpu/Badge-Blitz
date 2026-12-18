@@ -133,6 +133,14 @@ test("Signed storefront request cannot display empty or expired targets", async 
     );
     assert.equal(list[0].targetType, "SPECIFIC");
     assert.equal(list[0].iconDataUrl, null);
+    globalThis.prismaGlobal.shop.findUnique = async () => ({
+      plan: "FREE", badges: [{id:"studio", targetType:"ALL",iconDataUrl:"bb1:1-0",label:"<sale>"}]
+    });
+    const studio = await handler(new Request("https://example.com/api/badges?" + params));
+    const [item] = await studio.json();
+    assert.equal(item.sticker, true);
+    assert.match(item.iconDataUrl, /^data:image\/svg\+xml;base64,/);
+    assert.match(Buffer.from(item.iconDataUrl.split(",")[1],"base64").toString(), /&lt;SALE&gt;/);
     const badges = ["a","b","c","d"].map(id => ({id,targetType:"ALL"}));
     for (const plan of ["PRO","FREE","PRO"]) {
       globalThis.prismaGlobal.shop.findUnique = async () => ({ plan, badges });

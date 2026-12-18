@@ -1,3 +1,4 @@
+import { stickerSrc } from "../lib/stickers";
 // Storefront data is served through the signed Shopify storefront proxy.
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -51,6 +52,7 @@ export async function loader({ request }) {
   // Preserve saved designs after downgrade while limiting visible badges.
   const visible = shopRecord.plan === "FREE" ? activeBadges.slice(0, 3) : activeBadges;
   const badges = visible.map((b) => {
+    const art = stickerSrc(b.iconDataUrl, b.label, b.color, b.textColor);
     // Collection badges use syncedTargetIds as their effective product list
     const isCollection = b.targetType === "COLLECTION";
     const isLowStock = b.type === "LOW_STOCK";
@@ -76,7 +78,8 @@ export async function loader({ request }) {
       scrollingEnabled: b.scrollingEnabled,
       scrollSpeed: b.scrollSpeed,
 
-      iconDataUrl: validIcon(b.iconDataUrl) ? b.iconDataUrl : null,
+      iconDataUrl: art || (validIcon(b.iconDataUrl) ? b.iconDataUrl : null),
+      ...(art ? { sticker: true } : {}),
       fontFamily: b.fontFamily,
       textTransform: b.textTransform,
       borderWidth: b.borderWidth,

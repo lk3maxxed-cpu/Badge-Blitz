@@ -1,3 +1,4 @@
+import { stickerFor } from "./stickers.js";
 const intents = new Set([
   "create",
   "update",
@@ -39,7 +40,7 @@ const allowed = {
   ],
 };
 export function validIcon(icon) {
-  if (!icon) return true;
+  if (!icon || stickerFor(icon)) return true;
   if (icon.length > 200050) return false;
   const match =
     /^data:image\/(png|gif|webp|svg\+xml);base64,([a-z0-9+/]+={0,2})$/i.exec(
@@ -100,6 +101,11 @@ export function checkBadgeInput(form) {
   }
   if ((get("label") || "").length > 150)
     return "Use a label of 150 characters or fewer.";
+  if (stickerFor(get("iconDataUrl"))) {
+    const caption = (get("label") || "").trim();
+    if (get("shape") !== "SQUARE" || !caption || Array.from(caption).length > 16)
+      return "Stickers require a square base and 1–16 characters.";
+  }
   if (!validIcon(get("iconDataUrl")))
     return "Use a supported icon up to 150 KB.";
   if (intent === "reorder" && !["up", "down"].includes(get("direction")))
