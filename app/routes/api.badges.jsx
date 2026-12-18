@@ -1,64 +1,24 @@
-// app/routes/api.badges.jsx
-// Public endpoint — called by the storefront theme extension (no auth required)
-import { data } from "react-router";
+// Storefront data is served through the signed Shopify storefront proxy.
+import { authenticate } from "../shopify.server";
 import db from "../db.server";
+import { validIcon } from "../lib/badge-input";
 
-// Rate limiting: 60 req/min per IP (in-memory, resets on restart)
-const rateLimitMap = new Map();
-const RATE_LIMIT = 60;
-const RATE_WINDOW_MS = 60_000;
-
-function isRateLimited(ip) {
-  const now = Date.now();
-  const entry = rateLimitMap.get(ip);
-  if (!entry || now - entry.windowStart > RATE_WINDOW_MS) {
-    rateLimitMap.set(ip, { count: 1, windowStart: now });
-    return false;
-  }
-  entry.count++;
-  return entry.count > RATE_LIMIT;
-}
-
-// Allow any origin — badge data is public (only active badges for installed shops).
-// Custom Shopify store domains need this to be a wildcard.
-function getCorsHeaders() {
-  return {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
-  };
+// Bound memory and traffic independently of a visitor-supplied IP header.
+const windows = new Map();
+function overLimit(shop, now = Date.now()) {
+  const current = windows.get(shop);
+  if (current && now < current.until) return ++current.count > 1200;
+  if (windows.size >= 10000) windows.delete(windows.keys().next().value);
+  windows.set(shop, { count: 1, until: now + 60000 });
+  return false;
 }
 
 export async function loader({ request }) {
-  const corsHeaders = getCorsHeaders();
-
-  if (request.method === "OPTIONS") {
-    return new Response(null, { status: 204, headers: corsHeaders });
-  }
-
-  // Rate limit by CF-Connecting-IP, X-Forwarded-For, or fallback
-  const ip =
-    request.headers.get("CF-Connecting-IP") ||
-    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
-    "unknown";
-
-  if (isRateLimited(ip)) {
-    return data(
-      { error: "Too many requests" },
-      { status: 429, headers: { ...corsHeaders, "Retry-After": "60" } }
-    );
-  }
-
-  const url = new URL(request.url);
-  const shop = url.searchParams.get("shop");
-
-  if (!shop) {
-    return data(
-      { error: "Missing shop parameter" },
-      { status: 400, headers: corsHeaders }
-    );
-  }
-
+  const { session } = await authenticate.public.appProxy(request);
+  if (!session) return Response.json([], { status: 403 });
+  const shop = session.shop;
+  if (overLimit(shop))
+    return Response.json([], { status: 429, headers: { "Retry-After": "60" } });
   const shopRecord = await db.shop.findUnique({
     where: { shopDomain: shop },
     include: {
@@ -70,14 +30,21 @@ export async function loader({ request }) {
   });
 
   if (!shopRecord) {
-    return data([], { headers: corsHeaders });
+    return Response.json([]);
   }
 
   // Filter out badges outside their scheduled window
   const now = new Date();
   const activeBadges = shopRecord.badges.filter((b) => {
+    if (!["SPECIFIC", "ALL", "COLLECTION"].includes(b.targetType)) return false;
+    if (
+      (b.targetType === "COLLECTION" || b.type === "LOW_STOCK") &&
+      !b.syncedTargetIds
+    )
+      return false;
+    if (b.targetType === "SPECIFIC" && !b.targetIds) return false;
     if (b.startsAt && new Date(b.startsAt) > now) return false;
-    if (b.endsAt && new Date(b.endsAt) < now) return false;
+    if (b.endsAt && new Date(b.endsAt) <= now) return false;
     return true;
   });
 
@@ -106,8 +73,8 @@ export async function loader({ request }) {
       slideFrom: b.slideFrom,
       scrollingEnabled: b.scrollingEnabled,
       scrollSpeed: b.scrollSpeed,
-      stockThreshold: b.stockThreshold,
-      iconDataUrl: b.iconDataUrl ?? null,
+
+      iconDataUrl: validIcon(b.iconDataUrl) ? b.iconDataUrl : null,
       fontFamily: b.fontFamily,
       textTransform: b.textTransform,
       borderWidth: b.borderWidth,
@@ -118,20 +85,18 @@ export async function loader({ request }) {
       endsAt: b.endsAt ? b.endsAt.toISOString() : null,
       // COLLECTION and LOW_STOCK badges are converted to SPECIFIC with their
       // resolved product list so the storefront JS only needs one matching path.
-      targetType: (isLowStock && b.syncedTargetIds) || (isCollection && b.syncedTargetIds) ? "SPECIFIC" : b.targetType,
-      targetIds: isLowStock
-        ? (b.syncedTargetIds ?? b.targetIds)
-        : isCollection
-        ? (b.syncedTargetIds ?? null)
-        : b.targetIds,
+      targetType: isLowStock || isCollection ? "SPECIFIC" : b.targetType,
+      targetIds:
+        isLowStock || isCollection
+          ? b.syncedTargetIds
+          : b.targetType === "SPECIFIC"
+            ? b.targetIds
+            : null,
       priority: b.priority,
     };
   });
 
-  return data(badges, {
-    headers: {
-      ...corsHeaders,
-      "Cache-Control": "public, max-age=60",
-    },
+  return Response.json(badges, {
+    headers: { "Cache-Control": "private, max-age=30" },
   });
 }
