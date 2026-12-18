@@ -49,3 +49,18 @@ test("PRO sends a three-day trial and a recurring USD charge to Shopify", async 
     price: { amount: 4.99, currencyCode: "USD" },
   });
 });
+
+test("Install requests only read access and supports expiring offline sessions", async () => {
+  const { readFileSync } = await import("node:fs");
+  const config = readFileSync("shopify.app.toml", "utf8");
+  const server = readFileSync("app/shopify.server.js", "utf8");
+  const schema = readFileSync("prisma/schema.prisma", "utf8");
+  const dashboard = readFileSync("app/routes/app._index.jsx", "utf8");
+  assert.match(config, /^scopes = "read_inventory,read_products"$/m);
+  assert.match(server, /scopes: \["read_inventory", "read_products"\]/);
+  assert.match(server, /expiringOfflineAccessTokens: true/);
+  assert.match(schema, /refreshToken\s+String\?/);
+  assert.match(schema, /refreshTokenExpires\s+DateTime\?/);
+  assert.doesNotMatch(dashboard, /themes\(first:/);
+  assert.match(dashboard, /activateAppId=.*\/app-embed/);
+});
