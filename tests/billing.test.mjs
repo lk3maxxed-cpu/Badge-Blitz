@@ -148,3 +148,29 @@ test("Shopify outage fails closed without issuing a subscription or exposing det
     503,
   );
 });
+test("Embedded checkout passes through only a Shopify billing confirmation", async () => {
+  const good =
+    "https://admin.shopify.com/store/badge-blitz-dev/charges/123/confirm_recurring_application_charge";
+  for (const target of [
+    good,
+    null,
+    "https://example.com/charges/123",
+    "https://admin.shopify.com/login",
+  ]) {
+    setup(dev, []);
+    const admin = await authenticate.admin();
+    admin.billing.request = async () => {
+      throw new Response(null, {
+        status: 401,
+        headers: target
+          ? { "X-Shopify-API-Request-Failure-Reauthorize-Url": target }
+          : {},
+      });
+    };
+    authenticate.admin = async () => admin;
+    const promise = upgrade(post({ intent: "subscribe" }));
+    if (target === good)
+      assert.deepEqual(await promise, { confirmationUrl: good });
+    else await assert.rejects(promise, { status: 401 });
+  }
+});
