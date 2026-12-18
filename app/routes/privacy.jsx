@@ -1,3 +1,4 @@
+import PropTypes from "prop-types";
 // app/routes/privacy.jsx
 // Publicly accessible — no auth required
 // URL: https://badge-blitz-production.up.railway.app/privacy
@@ -13,14 +14,14 @@ export default function PrivacyPolicy() {
         </div>
 
         <Section title="1. Overview">
-          Badge Blitz ("the App") is a Shopify application developed by Lawrence Kirk
-          ("we", "us", "our"). This Privacy Policy explains what information we collect
+          Badge Blitz (&quot;the App&quot;) is a Shopify application developed by Lawrence Kirk
+          (&quot;we&quot;, &quot;us&quot;, &quot;our&quot;). This Privacy Policy explains what information we collect
           when you install and use Badge Blitz, how we use it, and how we protect it.
           By installing the App, you agree to the practices described in this policy.
         </Section>
 
         <Section title="2. Information We Collect">
-          <p style={styles.bodyText}>We collect only what is necessary to provide the App's functionality:</p>
+          <p style={styles.bodyText}>We collect only what is necessary to provide the App&apos;s functionality:</p>
           <ul style={styles.list}>
             <li style={styles.listItem}>
               <strong>Shop domain</strong> — your myshopify.com domain, used to identify
@@ -74,11 +75,11 @@ export default function PrivacyPolicy() {
           <p style={styles.bodyText}>
             When you uninstall Badge Blitz, we immediately delete all data associated with
             your store — including your shop record, all badge configurations, and your
-            Shopify session — from our database. This happens automatically via Shopify's
+            Shopify session — from our database. This happens automatically via Shopify&apos;s
             app/uninstalled webhook.
           </p>
           <p style={styles.bodyText}>
-            In accordance with Shopify's GDPR requirements, we also respond to shop/redact
+            In accordance with Shopify&apos;s GDPR requirements, we also respond to shop/redact
             webhooks by permanently erasing any remaining data 48 hours after uninstall.
           </p>
         </Section>
@@ -86,11 +87,11 @@ export default function PrivacyPolicy() {
         <Section title="6. Customer Data (GDPR / CCPA)">
           <p style={styles.bodyText}>
             Badge Blitz does not collect, store, or process any personal data belonging to
-            your store's customers. If you receive a customer data request or deletion
+            your store&apos;s customers. If you receive a customer data request or deletion
             request, Badge Blitz has no customer records to provide or delete.
           </p>
           <p style={styles.bodyText}>
-            We respond to Shopify's mandatory GDPR webhooks:
+            We respond to Shopify&apos;s mandatory GDPR webhooks:
           </p>
           <ul style={styles.list}>
             <li style={styles.listItem}><strong>customers/data_request</strong> — acknowledged; no customer data held.</li>
@@ -102,9 +103,9 @@ export default function PrivacyPolicy() {
         <Section title="7. Third-Party Services">
           <p style={styles.bodyText}>The App uses the following third-party infrastructure:</p>
           <ul style={styles.list}>
-            <li style={styles.listItem}><strong>Shopify</strong> — authentication, billing, and webhook delivery. Subject to Shopify's Privacy Policy.</li>
-            <li style={styles.listItem}><strong>Neon</strong> — database hosting. Subject to Neon's Privacy Policy.</li>
-            <li style={styles.listItem}><strong>Railway</strong> — application hosting. Subject to Railway's Privacy Policy.</li>
+            <li style={styles.listItem}><strong>Shopify</strong> — authentication, billing, and webhook delivery. Subject to Shopify&apos;s Privacy Policy.</li>
+            <li style={styles.listItem}><strong>Neon</strong> — database hosting. Subject to Neon&apos;s Privacy Policy.</li>
+            <li style={styles.listItem}><strong>Railway</strong> — application hosting. Subject to Railway&apos;s Privacy Policy.</li>
             <li style={styles.listItem}><strong>Sentry</strong> — error monitoring. May capture request metadata (URL, error stack traces) when exceptions occur. No personally identifiable merchant data is intentionally captured.</li>
           </ul>
           <p style={styles.bodyText}>No analytics, advertising, or tracking services are used.</p>
@@ -212,3 +213,5 @@ const styles = {
     fontWeight: 600,
   },
 };
+
+Section.propTypes = {title: PropTypes.string.isRequired, children: PropTypes.node.isRequired};

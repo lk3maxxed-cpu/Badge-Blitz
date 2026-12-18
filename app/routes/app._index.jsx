@@ -1,3 +1,4 @@
+import PropTypes from "prop-types";
 // app/routes/app._index.jsx
 // Badge Blitz — Main Dashboard
 
@@ -395,6 +396,14 @@ async function saveBadgeAction(db,session,formData,intent,badgeId) {
 // ── CropModal ────────────────────────────────────────────────
 const CROP_SIZE = 300; // viewport px
 
+function onArrow(event, move) {
+  const delta = { ArrowUp: [0,-1], ArrowDown:[0,1], ArrowLeft:[-1,0], ArrowRight:[1,0] }[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 5 : 1;
+  move(delta[0]*step, delta[1]*step);
+}
+
 function CropModal({ src, onApply, onCancel }) {
   const imgRef = useRef(null);
   const [naturalSize, setNaturalSize] = useState(null);
@@ -466,12 +475,14 @@ function CropModal({ src, onApply, onCancel }) {
 
         {/* Crop viewport */}
         <div
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={stopDrag}
-          onMouseLeave={stopDrag}
+          role="slider" aria-valuenow={Math.round(offset.y)} aria-valuemin={Math.floor(Math.min(0,CROP_SIZE-(naturalSize?.h||0)*zoom))} aria-valuemax={0} aria-valuetext={`Offset ${Math.round(offset.x)}, ${Math.round(offset.y)} pixels`} tabIndex={0} aria-label="Move photo with the arrow keys"
+          onKeyDown={event=>onArrow(event,(x,y)=>setOffset(old=>clamp(old.x+x,old.y+y,zoom,naturalSize)))}
+          onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);handleMouseDown(event);}}
+          onPointerMove={handleMouseMove}
+          onPointerUp={stopDrag}
+          onPointerCancel={stopDrag}
           style={{
-            width: CROP_SIZE, height: CROP_SIZE, overflow: "hidden", borderRadius: 8,
+            touchAction: "none", width: CROP_SIZE, height: CROP_SIZE, overflow: "hidden", borderRadius: 8,
             position: "relative", cursor: dragging ? "grabbing" : "grab",
             border: "2px solid #333", background: "#000",
           }}
@@ -849,15 +860,17 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
     return () => window.removeEventListener("beforeunload", handler);
   }, [isDirty]);
 
-  // Reset dirty flag after successful save
+  const completedSave = useRef(null);
+  // Apply each result once, even when the parent supplies a new callback.
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.success) {
+    if (fetcher.state === "idle" && fetcher.data?.success && completedSave.current !== fetcher.data) {
+      completedSave.current = fetcher.data;
       if (editingBadge) onEditDone();
       dirtyCheckActive.current = false;
       setIsDirty(false);
       setTimeout(() => { dirtyCheckActive.current = true; }, 150);
     }
-  }, [fetcher.state, fetcher.data]);
+  }, [fetcher.state, fetcher.data, editingBadge, onEditDone]);
 
   // Populate builder state when an existing badge is loaded for editing
   useEffect(() => {
@@ -961,6 +974,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
 
   const handleMouseDown = useCallback((e) => {
     e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
     setSnappedCorner(null);
   }, []);
@@ -1176,8 +1190,16 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
         <div style={{ width: "100%", maxWidth: 340 }}>
           <div
             ref={containerRef}
-            onMouseMove={(e) => { handleMouseMove(e); handle3DMouseMove(e); }}
-            onMouseUp={handleMouseUp}
+            role="slider" aria-valuenow={Math.round(pos.y)} aria-valuetext={`Horizontal ${Math.round(pos.x)}%, vertical ${Math.round(pos.y)}%`} tabIndex={0} aria-label="Badge preview. Move the badge with the arrow keys."
+            onKeyDown={event=>onArrow(event,(x,y)=>{
+              const bound=n=>Math.max(5,Math.min(95,n));
+              if(shape==="CORNER_POP")return;
+              setSnappedCorner(null);
+              setPos(old=>({x:shape==="BAR"?old.x:bound(old.x+x),y:bound(old.y+y)}));
+            })}
+            onPointerMove={(e) => { handleMouseMove(e); handle3DMouseMove(e); }}
+            onPointerUp={handleMouseUp}
+            onPointerCancel={handleMouseUp}
             onMouseLeave={() => { handleMouseUp(); handle3DMouseLeave(); if (hoverOnly || slideIn) setPreviewHovered(false); }}
             onMouseEnter={() => { if (hoverOnly || slideIn) setPreviewHovered(true); }}
             style={{
@@ -1241,7 +1263,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                   ...animStyle,
                 };
                 return (
-                  <span ref={badgeRef} onMouseDown={handleMouseDown} style={{ ..._outerStyle, ...buildVisStyle("translate(-50%,-50%)") }}>
+                  <span ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ..._outerStyle, ...buildVisStyle("translate(-50%,-50%)") }}>
                     <span style={_innerStyle}>{badgeContent}</span>
                   </span>
                 );
@@ -1250,7 +1272,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 <div style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>{badgeContent}</div>
               );
               if (shape === "BAR") return (
-                <div ref={badgeRef} onMouseDown={handleMouseDown} style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
+                <div ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
                   {scrollingEnabled && !iconDataUrl ? (
                     <span style={{ display: "inline-block", whiteSpace: "nowrap", animation: `bb-marquee ${scrollSpeed}s linear infinite` }}>
                       {(() => { const seg = (label || "My Badge") + "\u00a0\u00a0·\u00a0\u00a0"; return seg.repeat(16); })()}
@@ -1259,7 +1281,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                 </div>
               );
               return (
-                <span ref={badgeRef} onMouseDown={handleMouseDown} style={{ ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
+                <span ref={badgeRef} onPointerDown={handleMouseDown} style={{touchAction:"none", ...badgeStyle, ...animStyle, ...buildVisStyle(badgeStyle.transform) }}>
                   {badgeContent}
                 </span>
               );
@@ -2535,7 +2557,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
                     </div>
                     {selectedCollectionIds.size > 0 && (
                       <div style={{ marginTop: 5, fontSize: 11, color: "#666" }}>
-                        {selectedCollectionIds.size} collection{selectedCollectionIds.size !== 1 ? "s" : ""} selected · run "Sync Inventory" to apply
+                        {selectedCollectionIds.size} collection{selectedCollectionIds.size !== 1 ? "s" : ""} selected · run &quot;Sync Inventory&quot; to apply
                       </div>
                     )}
                   </>
@@ -2579,7 +2601,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
           {scheduleOpen && (
             <div style={{ marginTop: 8, border: "1px solid #e1e3e5", borderRadius: 8, padding: 10 }}>
               <div style={{ fontSize: 10, color: "#b45309", background: "#fef3c7", border: "1px solid #fde68a", borderRadius: 4, padding: "4px 8px", marginBottom: 8 }}>
-                Times are in <strong>UTC</strong>. Your store's local timezone may differ.
+                Times are in <strong>UTC</strong>. Your store&apos;s local timezone may differ.
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginBottom: 8 }}>
                 <div>
@@ -2829,7 +2851,7 @@ export default function Dashboard() {
               tone="warning"
               action={{ content: "Open theme editor", url: `https://${shop}/admin/themes/current/editor?context=apps`, target: "_blank" }}
             >
-              Your badges won't appear on your storefront until you enable the app embed in your theme customizer under App embeds.
+              Your badges won&apos;t appear on your storefront until you enable the app embed in your theme customizer under App embeds.
             </Banner>
           </Layout.Section>
         )}
@@ -2904,3 +2926,54 @@ export default function Dashboard() {
     </Page>
   );
 }
+
+const badgeProps = PropTypes.shape({
+  animEffect: PropTypes.string,
+  borderColor: PropTypes.string,
+  collectionIds: PropTypes.string,
+  color: PropTypes.string,
+  edgeStyle: PropTypes.string,
+  fontFamily: PropTypes.string,
+  gradientColorEnd: PropTypes.string,
+  gradientDirection: PropTypes.string,
+  iconDataUrl: PropTypes.string,
+  position: PropTypes.string,
+  shadowStyle: PropTypes.string,
+  slideFrom: PropTypes.string,
+  targetType: PropTypes.string,
+  textColor: PropTypes.string,
+  textTransform: PropTypes.string,
+  type: PropTypes.string,
+  borderWidth: PropTypes.number,
+  hoverDuration: PropTypes.number,
+  scrollSpeed: PropTypes.number,
+  gradientEnabled: PropTypes.bool,
+  hoverOnly: PropTypes.bool,
+  scrollingEnabled: PropTypes.bool,
+  showCountdown: PropTypes.bool,
+  slideIn: PropTypes.bool,
+  startsAt: PropTypes.oneOfType([PropTypes.string, PropTypes.instanceOf(Date)]),
+  endsAt: PropTypes.oneOfType([PropTypes.string, PropTypes.instanceOf(Date)]),
+  id: PropTypes.string,
+  label: PropTypes.string,
+  active: PropTypes.bool,
+  size: PropTypes.number,
+  shape: PropTypes.string,
+  targetIds: PropTypes.string,
+  positionX: PropTypes.number,
+  positionY: PropTypes.number,
+});
+CropModal.propTypes = {src: PropTypes.string.isRequired, onApply: PropTypes.func.isRequired, onCancel: PropTypes.func.isRequired};
+BuilderErrorBoundary.propTypes = {children: PropTypes.node};
+CustomBadgeBuilder.propTypes = {
+  disabled: PropTypes.bool, previewImage: PropTypes.string, onImageChange: PropTypes.func.isRequired,
+  editingBadge: badgeProps, onEditDone: PropTypes.func.isRequired,
+};
+ProductBadgeManager.propTypes = { badges: PropTypes.arrayOf(badgeProps).isRequired, isPro: PropTypes.bool };
+FeaturedBadgePreview.propTypes = {preset: badgeProps.isRequired};
+FeaturedBadges.propTypes = {disabled: PropTypes.bool};
+OnboardingChecklist.propTypes = {shop: PropTypes.string.isRequired, themeExtensionEnabled: PropTypes.bool};
+MyBadgeCard.propTypes = {
+  badge: badgeProps.isRequired, previewImage: PropTypes.string, fetcher: PropTypes.object.isRequired,
+  onEdit: PropTypes.func.isRequired, isFirst: PropTypes.bool, isLast: PropTypes.bool,
+};
