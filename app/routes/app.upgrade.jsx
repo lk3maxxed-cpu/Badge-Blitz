@@ -1,52 +1,108 @@
+import { readPlan } from "../lib/subscription.server.js";
 // app/routes/app.upgrade.jsx
 // PRO upgrade page — initiates Shopify billing subscription
-import { Form, useNavigate, useLoaderData } from "react-router";
-import { Page, Layout, Card, BlockStack, Text, List, Button, Badge, InlineStack, Box, Divider } from "@shopify/polaris";
+import {
+  useActionData,
+  useNavigation,
+  Form,
+  useNavigate,
+  useLoaderData,
+} from "react-router";
+import {
+  Page,
+  Layout,
+  Card,
+  BlockStack,
+  Text,
+  List,
+  Button,
+  Badge,
+  InlineStack,
+  Box,
+  Divider,
+} from "@shopify/polaris";
 import { authenticate, PLAN_PRO } from "../shopify.server";
-import db from "../db.server";
 
 export async function loader({ request }) {
   const { session, billing, redirect } = await authenticate.admin(request);
 
-  const { hasActivePayment } = await billing.check({
-    plans: [PLAN_PRO],
-    isTest: process.env.NODE_ENV !== "production",
-  });
-
-  if (hasActivePayment) {
-    // Already PRO — sync DB and send back to dashboard
-    await db.shop.upsert({
-      where: { shopDomain: session.shop },
-      update: { plan: "PRO" },
-      create: { shopDomain: session.shop, plan: "PRO" },
-    });
-    throw redirect("/app");
-  }
-
-  return { shop: session.shop };
+  const { plan, isTest, testId } = await readPlan(
+    billing,
+    session.shop,
+    PLAN_PRO,
+  );
+  if (plan === "PRO" && !testId) throw redirect("/app");
+  return { shop: session.shop, isTest, testId };
 }
 
 export async function action({ request }) {
-  const { billing, redirect } = await authenticate.admin(request);
-  const { hasActivePayment } = await billing.check({
-    plans: [PLAN_PRO], isTest: process.env.NODE_ENV !== "production",
-  });
-  if (hasActivePayment) throw redirect("/app");
-
-  await billing.request({
-    plan: PLAN_PRO,
-    isTest: process.env.NODE_ENV !== "production",
-  });
-
-  // billing.request() throws a redirect to Shopify's billing confirmation page
-  // so nothing below this line runs
+  const { billing, redirect, session } = await authenticate.admin(request);
+  if (request.method !== "POST") throw new Response(null, { status: 405 });
+  const form = await request.formData();
+  const intent = form.get("intent");
+  try {
+    const { plan, isTest, testId } = await readPlan(
+      billing,
+      session.shop,
+      PLAN_PRO,
+    );
+    if (intent === "cancel-test") {
+      if (!testId || testId !== form.get("subscription")) {
+        throw new Response(null, { status: 403 });
+      }
+      const result = await billing.cancel({
+        subscriptionId: testId,
+        isTest: true,
+        prorate: false,
+      });
+      if (result?.status !== "CANCELLED")
+        throw new Error("Cancellation unconfirmed");
+      throw redirect("/app");
+    }
+    if (intent !== "subscribe") throw new Response(null, { status: 400 });
+    if (plan === "PRO") throw redirect("/app");
+    await billing.request({ plan: PLAN_PRO, isTest });
+  } catch (error) {
+    if (error instanceof Response) throw error;
+    return {
+      error:
+        "Shopify could not confirm the billing change. Refresh to check your plan before retrying.",
+    };
+  }
   return null;
 }
 
 export default function UpgradePage() {
-  const { shop } = useLoaderData();
+  const { shop, isTest, testId } = useLoaderData();
+  const result = useActionData();
+  const busy = useNavigation().state !== "idle";
   const navigate = useNavigate();
 
+  const notice = result?.error && <Text tone="critical">{result.error}</Text>;
+  if (testId)
+    return (
+      <Page
+        title="PRO test subscription"
+        backAction={{ content: "Back", onAction: () => navigate("/app") }}
+      >
+        <Card>
+          <BlockStack gap="300">
+            <Text>
+              Return this development store to Free. Your saved badges will be
+              kept.
+            </Text>
+            {notice}
+            <Form method="post">
+              <input type="hidden" name="intent" value="cancel-test" />
+              <input type="hidden" name="subscription" value={testId} />
+              <Button submit loading={busy}>
+                Cancel test subscription
+              </Button>
+            </Form>
+          </BlockStack>
+        </Card>
+      </Page>
+    );
   return (
     <Page
       title="Upgrade to PRO"
@@ -59,12 +115,16 @@ export default function UpgradePage() {
               <InlineStack align="space-between" blockAlign="center">
                 <BlockStack gap="100">
                   <Text variant="headingXl">Badge Blitz PRO</Text>
-                  <Text variant="bodyMd" tone="subdued">{shop}</Text>
+                  <Text variant="bodyMd" tone="subdued">
+                    {shop}
+                  </Text>
                 </BlockStack>
                 <BlockStack gap="100" inlineAlign="end">
                   <InlineStack gap="100" blockAlign="center">
                     <Text variant="heading2xl">$4.99</Text>
-                    <Text variant="bodyMd" tone="subdued">/ 30 days</Text>
+                    <Text variant="bodyMd" tone="subdued">
+                      / 30 days
+                    </Text>
                   </InlineStack>
                   <Badge tone="success">Cancel anytime</Badge>
                 </BlockStack>
@@ -76,13 +136,20 @@ export default function UpgradePage() {
                 <Text variant="headingMd">Everything in Free, plus:</Text>
                 <List type="bullet">
                   <List.Item>
-                    <Text as="span"><strong>Unlimited badges</strong> — no 3-badge cap</Text>
+                    <Text as="span">
+                      <strong>Unlimited badges</strong> — no 3-badge cap
+                    </Text>
                   </List.Item>
                   <List.Item>
-                    <Text as="span"><strong>Product Badge Stacks</strong> — assign multiple badges to specific products</Text>
+                    <Text as="span">
+                      <strong>Product Badge Stacks</strong> — assign multiple
+                      badges to specific products
+                    </Text>
                   </List.Item>
                   <List.Item>
-                    <Text as="span"><strong>Priority support</strong> — faster response times</Text>
+                    <Text as="span">
+                      <strong>Priority support</strong> — faster response times
+                    </Text>
                   </List.Item>
                 </List>
               </BlockStack>
@@ -90,15 +157,24 @@ export default function UpgradePage() {
               <Divider />
 
               <BlockStack gap="200">
+                {isTest && <Badge>Shopify test billing</Badge>}
+                {notice}
                 <Form method="post">
-                  <Button variant="primary" size="large" submit fullWidth>
+                  <input type="hidden" name="intent" value="subscribe" />
+                  <Button
+                    loading={busy}
+                    variant="primary"
+                    size="large"
+                    submit
+                    fullWidth
+                  >
                     Start 3-day free trial
                   </Button>
                 </Form>
                 <Box paddingBlockStart="100">
                   <Text variant="bodySm" tone="subdued" alignment="center">
-                    Billed through Shopify. Cancel any time from your Shopify admin.
-                    Then $4.99 USD every 30 days until canceled.
+                    Billed through Shopify. Cancel any time from your Shopify
+                    admin. Then $4.99 USD every 30 days until canceled.
                   </Text>
                 </Box>
               </BlockStack>
