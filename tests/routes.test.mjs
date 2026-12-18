@@ -178,3 +178,45 @@ test("Subscription updates ignore unrelated or test plans and never recreate rem
     calls.every((c) => c.where.shopDomain === "local-test.myshopify.com"),
   );
 });
+
+test("The embedded editor can post through the reverse proxy without trusting unrelated hosts", async () => {
+  // Exercise the real production router before Shopify authentication or database IO.
+  const routes = { ...build.routes };
+  const id = "routes/app._index";
+  let calls = 0;
+  routes[id] = {
+    ...routes[id],
+    module: {
+      ...routes[id].module,
+      action: async ({ request }) => {
+        calls++;
+        assert.equal((await request.formData()).get("intent"), "update");
+        return { success: true };
+      },
+    },
+  };
+  const serve = createRequestHandler(
+    {
+      ...build,
+      routes,
+      entry: {
+        ...build.entry,
+        module: { ...build.entry.module, handleError() {} },
+      },
+    },
+    "production",
+  );
+  const submit = (origin) =>
+    serve(
+      new Request("http://internal.test:3000/app.data?index", {
+        method: "POST",
+        headers: { origin, host: "internal.test:3000" },
+        body: new URLSearchParams({ intent: "update", badgeId: "fixture" }),
+      }),
+    );
+  const origin = "https://badge-blitz-production.up.railway.app";
+  assert.equal((await submit(origin + ".example.org")).status, 400);
+  assert.equal(calls, 0);
+  assert.equal((await submit(origin)).status, 200);
+  assert.equal(calls, 1);
+});
