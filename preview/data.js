@@ -1,6 +1,10 @@
 export const PLAN_PRO = "Badge Blitz PRO";
 export const authenticate = {
-  admin: async () => ({ session: { shop: "studio.example" } }),
+  admin: async () => ({
+    session: { shop: "studio.example" },
+    billing: { check: async () => ({ appSubscriptions: owner.plan === "PRO"
+      ? [{ name: PLAN_PRO, status: "ACTIVE", test: false }] : [] }) },
+  }),
 };
 export const owner = { id: "local", shopDomain: "studio.example", plan: "PRO" };
 export let rows = [];

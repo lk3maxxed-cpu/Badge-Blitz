@@ -133,6 +133,13 @@ test("Signed storefront request cannot display empty or expired targets", async 
     );
     assert.equal(list[0].targetType, "SPECIFIC");
     assert.equal(list[0].iconDataUrl, null);
+    const badges = ["a","b","c","d"].map(id => ({id,targetType:"ALL"}));
+    for (const plan of ["PRO","FREE","PRO"]) {
+      globalThis.prismaGlobal.shop.findUnique = async () => ({ plan, badges });
+      const response = await handler(new Request("https://example.com/api/badges?" + params));
+      assert.deepEqual((await response.json()).map(b => b.id),
+        plan === "FREE" ? ["a","b","c"] : ["a","b","c","d"]);
+    }
   } finally {
     globalThis.prismaGlobal.session.findUnique = async () => null;
     globalThis.prismaGlobal.shop.findUnique = async () => null;
@@ -146,6 +153,9 @@ test("Subscription updates ignore unrelated or test plans and never recreate rem
     ["Other", false, "ACTIVE"],
     ["Badge Blitz PRO", true, "ACTIVE"],
     ["Badge Blitz PRO", false, "PENDING"],
+    ["Badge Blitz PRO", false, "DECLINED"],
+    ["Badge Blitz PRO", false, "FROZEN"],
+    ["Badge Blitz PRO", false, "EXPIRED"],
     ["Badge Blitz PRO", false, "ACTIVE"],
     ["Badge Blitz PRO", false, "CANCELLED"],
   ]) {
@@ -172,7 +182,7 @@ test("Subscription updates ignore unrelated or test plans and never recreate rem
   }
   assert.deepEqual(
     calls.map((c) => c.data.plan),
-    ["PRO", "FREE"],
+    ["FREE", "FREE", "PRO", "FREE"],
   );
   assert.ok(
     calls.every((c) => c.where.shopDomain === "local-test.myshopify.com"),

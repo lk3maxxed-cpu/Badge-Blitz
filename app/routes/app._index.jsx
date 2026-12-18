@@ -1,3 +1,4 @@
+import { readPlan } from "../lib/subscription.server.js";
 import { guardBadge, fitBadge } from "../../extensions/badge-blitz/assets/badge-blitz.js";
 import PropTypes from "prop-types";
 // app/routes/app._index.jsx
@@ -28,11 +29,7 @@ export async function loader({ request }) {
   const { shop } = session;
 
   // Sync billing status from Shopify on every dashboard load
-  const { hasActivePayment } = await billing.check({
-    plans: [PLAN_PRO],
-    isTest: process.env.NODE_ENV !== "production",
-  });
-  const plan = hasActivePayment ? "PRO" : "FREE";
+  const { plan, testId } = await readPlan(billing, shop, PLAN_PRO);
 
   let shopRecord = await db.shop.findUnique({ where: { shopDomain: shop } });
   if (!shopRecord) {
@@ -87,6 +84,7 @@ export async function loader({ request }) {
     shop,
     plan,
     badges,
+    canCancelTest: Boolean(testId),
     badgeCount: badges.length,
     totalProductCount,
     themeExtensionEnabled,
@@ -95,7 +93,7 @@ export async function loader({ request }) {
 
 // ── Action ──────────────────────────────────────────────────
 export async function action({ request }) {
-  const { session } = await authenticate.admin(request);
+  const { session, billing } = await authenticate.admin(request);
   if (request.method !== "POST") return data({error:"POST required."},{status:405});
   if (Number(request.headers.get("content-length")) > 600000) return data({error:"Form too large."},{status:413});
   let formData;
@@ -105,12 +103,23 @@ export async function action({ request }) {
   const intent = formData.get("intent");
   const badgeId = formData.get("badgeId");
 
+  // A subscription may have ended while this dashboard was open.
+  let currentPlan;
+  if (["create", "duplicate", "product-badges"].includes(intent)) {
+    try {
+      currentPlan = (await readPlan(billing, session.shop, PLAN_PRO)).plan;
+    } catch (error) {
+      if (error instanceof Response) throw error;
+      return data({error:"Could not verify your plan. Please retry."},{status:503});
+    }
+  }
+
   // Keep the free-plan count and insertion in one serializable transaction.
   if (intent === "create" || intent === "duplicate") {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         return await db.$transaction(
-          tx => saveBadgeAction(tx,session,formData,intent,badgeId),
+          tx => saveBadgeAction(tx,session,formData,intent,badgeId,currentPlan),
           { isolationLevel: "Serializable" }
         );
       } catch (error) {
@@ -119,14 +128,14 @@ export async function action({ request }) {
       }
     }
   }
-  return saveBadgeAction(db,session,formData,intent,badgeId);
+  return saveBadgeAction(db,session,formData,intent,badgeId,currentPlan);
 }
 
 function utcInput(value) {
   return value && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? value + "Z" : value;
 }
 
-async function saveBadgeAction(db,session,formData,intent,badgeId) {
+async function saveBadgeAction(db,session,formData,intent,badgeId,currentPlan) {
   // Resolve ownership from Shopify's authenticated session, never from a form field.
   const owner = intent === "create" ? null : await db.shop.findUnique({
     where: { shopDomain: session.shop },
@@ -151,7 +160,7 @@ async function saveBadgeAction(db,session,formData,intent,badgeId) {
       shopRecord = await db.shop.create({ data: { shopDomain: shop, plan: "FREE" } });
     }
     // Enforce free plan badge limit server-side (UI guard alone is insufficient)
-    if (shopRecord.plan === "FREE") {
+    if (currentPlan === "FREE") {
       const existingCount = await db.badge.count({ where: { shopId: shopRecord.id } });
       if (existingCount >= 3) {
         return data(
@@ -259,7 +268,7 @@ async function saveBadgeAction(db,session,formData,intent,badgeId) {
     const src = await db.badge.findUnique({ where: { id: badgeId, shopId: owner.id } });
     if (!src) return data({ error: "Badge not found." }, { status: 404 });
     // Enforce free plan limit on duplicate too
-    if (owner.plan === "FREE") {
+    if (currentPlan === "FREE") {
       const dupCount = await db.badge.count({ where: { shopId: owner.id } });
       if (dupCount >= 3) {
         return data(
@@ -286,7 +295,7 @@ async function saveBadgeAction(db,session,formData,intent,badgeId) {
   }
 
   if (intent === "product-badges") {
-    if (owner.plan !== "PRO") {
+    if (currentPlan !== "PRO") {
       return data({ error: "Product Badge Stacks requires PRO." }, { status: 403 });
     }
     const shopRecord = owner;
@@ -1833,7 +1842,7 @@ function ProductBadgeManager({ badges, isPro }) {
               Assign multiple badges to any individual product. Stack a sale badge, a low-stock badge, and a custom label — all on one product card.
             </Text>
           </BlockStack>
-          <Button variant="primary" onClick={() => navigate("/app/upgrade")}>Upgrade — $4.99/mo</Button>
+          <Button variant="primary" onClick={() => navigate("/app/upgrade")}>Upgrade — $4.99 every 30 days</Button>
         </InlineStack>
       </div>
     );
@@ -2689,7 +2698,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
 // ── Dashboard ────────────────────────────────────────────────
 export default function Dashboard() {
   const navigate = useNavigate();
-  const { shop, plan, badges, badgeCount, themeExtensionEnabled } = useLoaderData();
+  const { shop, plan, canCancelTest, badges, badgeCount, themeExtensionEnabled } = useLoaderData();
   const fetcher = useFetcher();
   const syncFetcher = useFetcher();
   const [previewImage, setPreviewImage] = useState(null);
@@ -2818,7 +2827,7 @@ export default function Dashboard() {
             <Banner
               title="You've reached the free badge limit"
               tone="warning"
-              action={{ content: "Upgrade to PRO — $4.99/mo", onAction: () => navigate("/app/upgrade") }}
+              action={{ content: "Upgrade to PRO — $4.99 every 30 days", onAction: () => navigate("/app/upgrade") }}
             >
               Free stores can save up to 3 badges. Upgrade for unlimited.
             </Banner>
@@ -2867,6 +2876,7 @@ export default function Dashboard() {
                     {" "}— Use the builder above to create, then edit or delete here.
                   </Text>
                 </BlockStack>
+                {canCancelTest && <Button onClick={() => navigate("/app/upgrade")}>Manage test subscription</Button>}
                 {!isPro && (
                   <Button variant="primary" onClick={() => navigate("/app/upgrade")} size="slim">Upgrade for unlimited</Button>
                 )}

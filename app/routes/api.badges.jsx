@@ -24,7 +24,7 @@ export async function loader({ request }) {
     include: {
       badges: {
         where: { active: true },
-        orderBy: { priority: "desc" },
+        orderBy: [{ priority: "desc" }, { createdAt: "desc" }, { id: "asc" }],
       },
     },
   });
@@ -48,7 +48,9 @@ export async function loader({ request }) {
     return true;
   });
 
-  const badges = activeBadges.map((b) => {
+  // Preserve saved designs after downgrade while limiting visible badges.
+  const visible = shopRecord.plan === "FREE" ? activeBadges.slice(0, 3) : activeBadges;
+  const badges = visible.map((b) => {
     // Collection badges use syncedTargetIds as their effective product list
     const isCollection = b.targetType === "COLLECTION";
     const isLowStock = b.type === "LOW_STOCK";

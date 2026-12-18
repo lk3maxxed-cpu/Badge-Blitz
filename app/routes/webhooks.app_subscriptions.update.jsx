@@ -1,3 +1,4 @@
+import { testBilling } from "../lib/subscription.server.js";
 // webhooks.app_subscriptions.update.jsx
 // Fires when a Shopify billing subscription is created, activated, cancelled, or expired.
 // Keeps the shop's plan field in sync with the actual subscription status.
@@ -11,7 +12,7 @@ export const action = async ({ request }) => {
   const subscription = payload?.app_subscription;
   if (
     subscription?.name !== PLAN_PRO ||
-    (subscription.test && process.env.NODE_ENV === "production")
+    (subscription.test && !testBilling(shop))
   ) {
     return new Response();
   }
