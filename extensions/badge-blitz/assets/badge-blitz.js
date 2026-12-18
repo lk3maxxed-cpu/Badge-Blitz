@@ -307,6 +307,10 @@ export function guardBadge(el, shape, effect, x, y) {
   }
 
   function createBadgeElement(badge, card) {
+    if (badge.sticker && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      badge.animEffect = "none";
+      badge.slideIn = false;
+    }
     var isBar = badge.shape === "BAR";
     var isCp  = badge.shape === "CORNER_POP";
     var el    = document.createElement((isBar || isCp) ? "div" : "span");
@@ -484,6 +488,13 @@ export function guardBadge(el, shape, effect, x, y) {
       var img = document.createElement("img");
       img.src = badge.iconDataUrl;
       img.style.cssText = "width:1.4em;height:1.4em;object-fit:contain;display:block;pointer-events:none";
+      if (badge.sticker) {
+        img.alt = badge.label;
+        img.width = 240;
+        img.height = 80;
+        Object.assign(img.style, {width:"9em", height:"auto", maxWidth:"100%", aspectRatio:"3 / 1"});
+        Object.assign(el.style, {background:"transparent", border:"0", padding:"0", borderRadius:"0", boxShadow:"none"});
+      }
       el.appendChild(img);
     } else {
       el.textContent = badge.label;
