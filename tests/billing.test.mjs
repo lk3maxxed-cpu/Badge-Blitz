@@ -174,3 +174,21 @@ test("Embedded checkout passes through only a Shopify billing confirmation", asy
     else await assert.rejects(promise, { status: 401 });
   }
 });
+test("Downgrade checks the signed-in shop's current paid subscription", async () => {
+  const paid = { ...sub, test: false };
+  const shop = "merchant.myshopify.com";
+  for (const [domain, list, id] of [
+    [dev, [sub], sub.id], [shop, [sub], sub.id], [shop, [paid], "wrong"],
+    [shop, [], sub.id], [shop, [paid, paid], sub.id],
+    [shop, [{...paid, status:"CANCELLED"}], sub.id],
+  ]) {
+    const calls = setup(domain, list);
+    await assert.rejects(upgrade(post({intent:"downgrade", subscription:id})), {status:403});
+    assert.equal(calls.length, 1);
+  }
+  const calls = setup(shop, [paid]);
+  const {paidId} = await loader({});
+  assert.equal(paidId, paid.id);
+  await assert.rejects(upgrade(post({intent:"downgrade", subscription:paidId})), {status:302});
+  assert.deepEqual(calls.at(-1), {subscriptionId:paid.id, isTest:false, prorate:false});
+});

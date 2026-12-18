@@ -18,6 +18,7 @@ export async function readPlan(billing, shop, name) {
   return {
     isTest,
     plan: active.length ? "PRO" : "FREE",
+    paidId: !isTest && active.length === 1 ? active[0].id : null,
     testId: sandbox ? active[0].id : null,
   };
 }

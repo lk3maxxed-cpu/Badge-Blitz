@@ -1839,7 +1839,7 @@ function ProductBadgeManager({ badges, isPro }) {
               <span style={{ fontSize: 10, fontWeight: 700, background: "#553C9A", color: "#fff", padding: "2px 8px", borderRadius: 99, letterSpacing: "0.5px" }}>PRO</span>
             </InlineStack>
             <Text tone="subdued" variant="bodySm">
-              Assign multiple badges to any individual product. Stack a sale badge, a low-stock badge, and a custom label — all on one product card.
+              Assign multiple badges to any individual product. Stack a sale badge, a new arrival badge, and a custom label — all on one product card.
             </Text>
           </BlockStack>
           <Button variant="primary" onClick={() => navigate("/app/upgrade")}>Upgrade — $4.99 every 30 days</Button>
@@ -2818,7 +2818,7 @@ export default function Dashboard() {
                     {" "}— Use the builder above to create, then edit or delete here.
                   </Text>
                 </BlockStack>
-                {canCancelTest && <Button onClick={() => navigate("/app/upgrade")}>Manage test subscription</Button>}
+                {isPro && <Button onClick={() => navigate("/app/upgrade")}>{canCancelTest ? "Manage test subscription" : "Manage subscription"}</Button>}
                 {!isPro && (
                   <Button variant="primary" onClick={() => navigate("/app/upgrade")} size="slim">Upgrade for unlimited</Button>
                 )}
