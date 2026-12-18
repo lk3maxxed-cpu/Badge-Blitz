@@ -12,11 +12,14 @@ const check = (opts) =>
       ...opts,
     }),
   );
-test("Five packs contain 60 distinct editable, self-contained images", () => {
-  assert.equal(packs.length, 5);
+test("Seven packs contain 92 distinct editable, self-contained images", () => {
+  assert.equal(packs.length, 7);
   const urls = new Set();
   for (const i of packs.keys())
-    assert.equal(stickers.filter((s) => s.pack === i).length, 12);
+    assert.equal(
+      stickers.filter((s) => s.pack === i).length,
+      i === 5 ? 20 : 12,
+    );
   for (const s of stickers) {
     assert.ok(validIcon(s.key));
     assert.ok(!check({ iconDataUrl: s.key, label: s.label }));
@@ -27,7 +30,7 @@ test("Five packs contain 60 distinct editable, self-contained images", () => {
     assert.doesNotMatch(svg, /script|href=|foreignObject|<image/i);
     urls.add(url);
   }
-  assert.equal(urls.size, 60);
+  assert.equal(urls.size, 92);
 });
 test("Unknown artwork, invalid shape and invalid captions fail closed", () => {
   for (const key of [
@@ -45,4 +48,24 @@ test("Unknown artwork, invalid shape and invalid captions fail closed", () => {
   const src = stickerSrc("bb1:4-1", '<tag>&"', "url(example)", "invalid");
   assert.match(atob(src.split(",")[1]), /&lt;tag&gt;&amp;&quot;/);
   assert.doesNotMatch(atob(src.split(",")[1]), /example|invalid/);
+});
+test("Emoji captions are opt-in, escaped and sized for the installed theme", () => {
+  for (let i = 0; i < 20; i++) {
+    const key = "face1:" + i;
+    const read = (id) => atob(stickerSrc(id, "<NEW>").split(",")[1]);
+    assert.ok(!read(key).includes("NEW"));
+    assert.match(read(key + ":text"), /&lt;NEW&gt;/);
+    assert.ok(!check({ iconDataUrl: key + ":text" }));
+    assert.match(read(key), /viewBox="0 0 240 80"/);
+  }
+  for (const k of ["face1:20", "face1:-1", "meme1:12", "meme1:0:text"])
+    assert.ok(check({ iconDataUrl: k }));
+});
+test("Meme pins use uppercase, an Impact font stack and escaped text", () => {
+  for (const item of stickers.filter((s) => s.kind === "meme")) {
+    const svg = atob(stickerSrc(item.key, "<test> & fun").split(",")[1]);
+    assert.match(svg, /Impact,/);
+    assert.match(svg, /&lt;TEST&gt;/);
+    assert.doesNotMatch(svg, /<TEST>/);
+  }
 });
