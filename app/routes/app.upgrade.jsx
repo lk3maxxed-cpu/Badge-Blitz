@@ -61,7 +61,29 @@ export async function action({ request }) {
     }
     if (intent !== "subscribe") throw new Response(null, { status: 400 });
     if (plan === "PRO") throw redirect("/app");
-    await billing.request({ plan: PLAN_PRO, isTest });
+    try {
+      await billing.request({ plan: PLAN_PRO, isTest });
+    } catch (response) {
+      // In an embedded fetch the SDK throws a 401 carrying the confirmation
+      // URL. Preserve actual authentication failures and ordinary redirects.
+      if (!(response instanceof Response) || response.status !== 401)
+        throw response;
+      const location = response.headers.get(
+        "X-Shopify-API-Request-Failure-Reauthorize-Url",
+      );
+      if (!location) throw response;
+      const url = new URL(location);
+      if (
+        !["https://admin.shopify.com", `https://${session.shop}`].includes(
+          url.origin,
+        ) ||
+        url.username ||
+        url.password ||
+        !url.pathname.includes("/charges/")
+      )
+        throw response;
+      return { confirmationUrl: url.href };
+    }
   } catch (error) {
     if (error instanceof Response) throw error;
     return {
@@ -159,18 +181,30 @@ export default function UpgradePage() {
               <BlockStack gap="200">
                 {isTest && <Badge>Shopify test billing</Badge>}
                 {notice}
-                <Form method="post">
-                  <input type="hidden" name="intent" value="subscribe" />
+                {result?.confirmationUrl ? (
                   <Button
-                    loading={busy}
+                    url={result.confirmationUrl}
+                    target="_top"
                     variant="primary"
                     size="large"
-                    submit
                     fullWidth
                   >
-                    Start 3-day free trial
+                    Review subscription in Shopify
                   </Button>
-                </Form>
+                ) : (
+                  <Form method="post">
+                    <input type="hidden" name="intent" value="subscribe" />
+                    <Button
+                      loading={busy}
+                      variant="primary"
+                      size="large"
+                      submit
+                      fullWidth
+                    >
+                      Start 3-day free trial
+                    </Button>
+                  </Form>
+                )}
                 <Box paddingBlockStart="100">
                   <Text variant="bodySm" tone="subdued" alignment="center">
                     Billed through Shopify. Cancel any time from your Shopify
