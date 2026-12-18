@@ -26,13 +26,13 @@ import { authenticate, PLAN_PRO } from "../shopify.server";
 export async function loader({ request }) {
   const { session, billing, redirect } = await authenticate.admin(request);
 
-  const { plan, isTest, testId } = await readPlan(
+  const { plan, isTest, testId, paidId } = await readPlan(
     billing,
     session.shop,
     PLAN_PRO,
   );
-  if (plan === "PRO" && !testId) throw redirect("/app");
-  return { shop: session.shop, isTest, testId };
+  if (plan === "PRO" && !testId && !paidId) throw redirect("/app");
+  return { shop: session.shop, isTest, testId, paidId };
 }
 
 export async function action({ request }) {
@@ -41,18 +41,19 @@ export async function action({ request }) {
   const form = await request.formData();
   const intent = form.get("intent");
   try {
-    const { plan, isTest, testId } = await readPlan(
+    const { plan, isTest, testId, paidId } = await readPlan(
       billing,
       session.shop,
       PLAN_PRO,
     );
-    if (intent === "cancel-test") {
-      if (!testId || testId !== form.get("subscription")) {
+    if (intent === "cancel-test" || intent === "downgrade") {
+      const subscriptionId = intent === "cancel-test" ? testId : paidId;
+      if (!subscriptionId || subscriptionId !== form.get("subscription")) {
         throw new Response(null, { status: 403 });
       }
       const result = await billing.cancel({
-        subscriptionId: testId,
-        isTest: true,
+        subscriptionId,
+        isTest,
         prorate: false,
       });
       if (result?.status !== "CANCELLED")
@@ -95,30 +96,30 @@ export async function action({ request }) {
 }
 
 export default function UpgradePage() {
-  const { shop, isTest, testId } = useLoaderData();
+  const { shop, isTest, testId, paidId } = useLoaderData();
   const result = useActionData();
   const busy = useNavigation().state !== "idle";
   const navigate = useNavigate();
 
   const notice = result?.error && <Text tone="critical">{result.error}</Text>;
-  if (testId)
+  if (testId || paidId)
     return (
       <Page
-        title="PRO test subscription"
+        title={testId ? "PRO test subscription" : "Manage PRO subscription"}
         backAction={{ content: "Back", onAction: () => navigate("/app") }}
       >
         <Card>
           <BlockStack gap="300">
             <Text>
-              Return this development store to Free. Your saved badges will be
-              kept.
+              {testId ? "Return this development store to Free. Your saved badges will be kept."
+                : "Cancel PRO and return to Free immediately. Billing stops without a prorated refund. Saved designs stay in your account. Free displays up to three badges and does not include Product Badge Stacks."}
             </Text>
             {notice}
             <Form method="post">
-              <input type="hidden" name="intent" value="cancel-test" />
-              <input type="hidden" name="subscription" value={testId} />
+              <input type="hidden" name="intent" value={testId ? "cancel-test" : "downgrade"} />
+              <input type="hidden" name="subscription" value={testId || paidId} />
               <Button submit loading={busy}>
-                Cancel test subscription
+                {testId ? "Cancel test subscription" : "Cancel PRO and switch to Free"}
               </Button>
             </Form>
           </BlockStack>
@@ -207,8 +208,7 @@ export default function UpgradePage() {
                 )}
                 <Box paddingBlockStart="100">
                   <Text variant="bodySm" tone="subdued" alignment="center">
-                    Billed through Shopify. Cancel any time from your Shopify
-                    admin. Then $4.99 USD every 30 days until canceled.
+                    After the trial, Shopify bills $4.99 USD every 30 days. Cancel any time under My Badges → Manage subscription.
                   </Text>
                 </Box>
               </BlockStack>
@@ -224,7 +224,7 @@ export default function UpgradePage() {
                 <List.Item>Up to 3 badges</List.Item>
                 <List.Item>All badge shapes & styles</List.Item>
                 <List.Item>Gradient, hover & scroll effects</List.Item>
-                <List.Item>Low-stock auto-sync</List.Item>
+                <List.Item>Promotion scheduling</List.Item>
               </List>
             </BlockStack>
           </Card>
