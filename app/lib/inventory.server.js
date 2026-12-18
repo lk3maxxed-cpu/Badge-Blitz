@@ -1,223 +1,119 @@
-// app/lib/inventory.server.js
-// Syncs LOW_STOCK badge visibility based on live Shopify inventory data.
-// Populates badge.syncedTargetIds with product GIDs that are at or below
-// the badge's stockThreshold. The public API and storefront JS use this
-// to show badges only on genuinely low-stock products.
-
 import db from "../db.server";
 
-const GET_PRODUCTS_INVENTORY_PAGE = `#graphql
-  query GetProductsInventoryPage($cursor: String) {
-    products(first: 50, after: $cursor) {
-      pageInfo {
-        hasNextPage
-        endCursor
-      }
-      nodes {
-        id
-        variants(first: 100) {
-          nodes {
-            inventoryQuantity
-          }
-        }
-      }
-    }
-  }
-`;
+const products = `#graphql
+ query Stock($cursor:String){
+   products(first:100,after:$cursor){
+     nodes { id handle totalInventory tracksInventory }
+     pageInfo { hasNextPage endCursor }
+   }
+ }`;
+const collection = `#graphql
+ query CollectionStock($id:ID!,$cursor:String){
+   collection(id:$id){
+     products(first:100,after:$cursor){
+       nodes { id handle totalInventory tracksInventory }
+       pageInfo { hasNextPage endCursor }
+     }
+   }
+ }`;
 
-const GET_PRODUCT_INVENTORY = `#graphql
-  query GetProductInventory($id: ID!) {
-    product(id: $id) {
-      id
-      variants(first: 100) {
-        nodes {
-          inventoryQuantity
-        }
-      }
-    }
-  }
-`;
-
-const GET_INVENTORY_ITEM_PRODUCT = `#graphql
-  query GetInventoryItemProduct($id: ID!) {
-    inventoryItem(id: $id) {
-      variant {
-        product {
-          id
-        }
-      }
-    }
-  }
-`;
-
-// Total inventory across all variants for a product node
-function totalInventory(productNode) {
-  return productNode.variants.nodes.reduce(
-    (sum, v) => sum + (v.inventoryQuantity ?? 0),
-    0
-  );
-}
-
-// Process all products page by page without accumulating into memory.
-// Calls onPage(nodes) for each page — stops early if onPage returns false.
-async function forEachProductPage(admin, onPage) {
+async function pages(admin, id, visit) {
   let cursor = null;
-  let hasNextPage = true;
-
-  while (hasNextPage) {
-    const response = await admin.graphql(GET_PRODUCTS_INVENTORY_PAGE, {
-      variables: { cursor },
+  do {
+    const res = await admin.graphql(id ? collection : products, {
+      variables: id ? { id, cursor } : { cursor },
     });
-    const json = await response.json();
-    const { nodes, pageInfo } = json.data.products;
-
-    const keepGoing = onPage(nodes);
-    if (keepGoing === false) break;
-
-    hasNextPage = pageInfo.hasNextPage;
-    cursor = pageInfo.endCursor;
-  }
+    const json = await res.json();
+    if (json.errors?.length) throw new Error("Inventory query failed");
+    if (id && json.data?.collection === null) return;
+    const page = (id ? json.data.collection : json.data).products;
+    for (const product of page.nodes) visit(product);
+    if (!page.pageInfo.hasNextPage) return;
+    const next = page.pageInfo.endCursor;
+    if (!next || next === cursor) throw new Error("Invalid product cursor");
+    cursor = next;
+  } while (cursor);
 }
-
-// Given a raw inventory_item_id integer from a webhook payload,
-// returns the product GID or null
-export async function getProductGidFromInventoryItem(admin, inventoryItemId) {
-  const gid = `gid://shopify/InventoryItem/${inventoryItemId}`;
-  try {
-    const response = await admin.graphql(GET_INVENTORY_ITEM_PRODUCT, {
-      variables: { id: gid },
-    });
-    const json = await response.json();
-    return json.data?.inventoryItem?.variant?.product?.id ?? null;
-  } catch {
-    return null;
-  }
+const split = (value) =>
+  (value || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+function collect(result, badge, product, targets) {
+  const keys = [product.id.split("/").pop(), product.handle].filter(Boolean);
+  if (
+    targets &&
+    !keys.some((key) => targets.has(key)) &&
+    !targets.has(product.id)
+  )
+    return;
+  if (
+    badge.type === "LOW_STOCK" &&
+    (!product.tracksInventory ||
+      !(
+        product.totalInventory > 0 &&
+        product.totalInventory <= (badge.stockThreshold ?? 5)
+      ))
+  )
+    return;
+  for (const key of keys) result.add(key);
 }
-
-const GET_COLLECTION_PRODUCTS_PAGE = `#graphql
-  query GetCollectionProducts($id: ID!, $cursor: String) {
-    collection(id: $id) {
-      products(first: 50, after: $cursor) {
-        pageInfo { hasNextPage endCursor }
-        nodes { id }
-      }
-    }
-  }
-`;
-
-// Full sync for a shop: resolves collection IDs → product GIDs for COLLECTION badges
-export async function syncCollectionBadges(admin, shopRecord) {
-  const badges = await db.badge.findMany({
-    where: { shopId: shopRecord.id, targetType: "COLLECTION" },
+async function save(badge, keys) {
+  // Never replace a merchant's newer targeting choices with an earlier sync.
+  await db.badge.updateMany({
+    where: {
+      id: badge.id,
+      shopId: badge.shopId,
+      targetType: badge.targetType,
+      collectionIds: badge.collectionIds,
+      targetIds: badge.targetIds,
+      stockThreshold: badge.stockThreshold,
+    },
+    data: { syncedTargetIds: [...keys].join(",") || null },
   });
-
-  if (!badges.length) return { synced: 0 };
-
-  let synced = 0;
-
+}
+async function resolveCollections(admin, badge) {
+  const result = new Set();
+  for (const raw of split(badge.collectionIds)) {
+    const id = raw.startsWith("gid://")
+      ? raw
+      : "gid://shopify/Collection/" + raw;
+    await pages(admin, id, (p) => collect(result, badge, p));
+  }
+  await save(badge, result);
+}
+export async function syncCollectionBadges(admin, shop) {
+  const badges = await db.badge.findMany({
+    where: {
+      shopId: shop.id,
+      targetType: "COLLECTION",
+      type: { not: "LOW_STOCK" },
+    },
+  });
+  for (const badge of badges) await resolveCollections(admin, badge);
+  return { synced: badges.length };
+}
+export async function syncLowStockBadges(admin, shop) {
+  const badges = await db.badge.findMany({
+    where: { shopId: shop.id, type: "LOW_STOCK" },
+  });
+  const direct = [];
   for (const badge of badges) {
-    if (!badge.collectionIds) continue;
-    const collIds = badge.collectionIds.split(",").map((s) => s.trim()).filter(Boolean);
-    const productIds = new Set();
-
-    for (const rawId of collIds) {
-      const gid = rawId.startsWith("gid://")
-        ? rawId
-        : `gid://shopify/Collection/${rawId}`;
-
-      let cursor = null;
-      let hasNextPage = true;
-      while (hasNextPage) {
-        try {
-          const res = await admin.graphql(GET_COLLECTION_PRODUCTS_PAGE, {
-            variables: { id: gid, cursor },
-          });
-          const json = await res.json();
-          const conn = json.data?.collection?.products;
-          if (!conn) break;
-          conn.nodes.forEach((p) => productIds.add(p.id));
-          hasNextPage = conn.pageInfo.hasNextPage;
-          cursor = conn.pageInfo.endCursor;
-        } catch {
-          break;
-        }
-      }
-    }
-
-    await db.badge.update({
-      where: { id: badge.id },
-      data: { syncedTargetIds: productIds.size ? [...productIds].join(",") : null },
-    });
-    synced++;
+    if (badge.targetType === "COLLECTION")
+      await resolveCollections(admin, badge);
+    else
+      direct.push({
+        badge,
+        keys: new Set(),
+        targets:
+          badge.targetType === "ALL" ? null : new Set(split(badge.targetIds)),
+      });
   }
-
-  return { synced };
-}
-
-// Full sync for a shop: updates syncedTargetIds on all LOW_STOCK badges
-export async function syncLowStockBadges(admin, shopRecord) {
-  const badges = await db.badge.findMany({
-    where: { shopId: shopRecord.id, type: "LOW_STOCK" },
-  });
-
-  if (!badges.length) return { synced: 0 };
-
-  const allBadges = badges.filter((b) => b.targetType === "ALL");
-  const specificBadges = badges.filter((b) => b.targetType === "SPECIFIC");
-
-  let synced = 0;
-
-  // ALL-targeting badges: stream pages and collect matching IDs without loading
-  // the entire product catalog into memory at once.
-  for (const badge of allBadges) {
-    const threshold = badge.stockThreshold ?? 5;
-    const lowStockIds = [];
-
-    await forEachProductPage(admin, (nodes) => {
-      for (const p of nodes) {
-        if (totalInventory(p) <= threshold) lowStockIds.push(p.id);
-      }
+  if (direct.length)
+    await pages(admin, null, (p) => {
+      for (const item of direct)
+        collect(item.keys, item.badge, p, item.targets);
     });
-
-    await db.badge.update({
-      where: { id: badge.id },
-      data: { syncedTargetIds: lowStockIds.join(",") || null },
-    });
-    synced++;
-  }
-
-  // SPECIFIC-targeting badges: only query the exact product IDs listed
-  for (const badge of specificBadges) {
-    if (!badge.targetIds) continue;
-
-    const threshold = badge.stockThreshold ?? 5;
-    const rawIds = badge.targetIds.split(",").map((s) => s.trim()).filter(Boolean);
-    const lowStockIds = [];
-
-    for (const rawId of rawIds) {
-      const gid = rawId.startsWith("gid://")
-        ? rawId
-        : `gid://shopify/Product/${rawId}`;
-
-      try {
-        const response = await admin.graphql(GET_PRODUCT_INVENTORY, {
-          variables: { id: gid },
-        });
-        const json = await response.json();
-        const product = json.data?.product;
-        if (!product) continue;
-        if (totalInventory(product) <= threshold) lowStockIds.push(gid);
-      } catch {
-        // product not found or API error — skip
-      }
-    }
-
-    await db.badge.update({
-      where: { id: badge.id },
-      data: { syncedTargetIds: lowStockIds.join(",") || null },
-    });
-    synced++;
-  }
-
-  return { synced };
+  for (const item of direct) await save(item.badge, item.keys);
+  return { synced: badges.length };
 }
