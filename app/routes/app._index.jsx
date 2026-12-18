@@ -690,7 +690,11 @@ function shadowCSS(shadowStyle, color) {
 function useBadgeGuard(shape, effect, x, y) {
   const ref = useRef(null);
   useLayoutEffect(() => {
-    if (ref.current) return guardBadge(ref.current, shape, effect, x, y);
+    if (!ref.current) return;
+    const stop = guardBadge(ref.current, shape, effect, x, y);
+    // Avoid painting raw percentage anchors before client layout is ready.
+    ref.current.style.visibility = "visible";
+    return stop;
   });
   return ref;
 }
@@ -712,6 +716,7 @@ function buildBadgeStyle({ color, textColor, shape, edgeStyle, size, px, py, gra
 
   // Shared style extensions from new design fields
   const sharedExtra = {
+    visibility: "hidden",
     fontFamily: FONT_FAMILIES[fontFamily] || FONT_FAMILIES.system,
     textTransform: textTransform === "none" ? undefined : textTransform,
     ...(borderWidth > 0 ? { border: `${borderWidth}px solid ${borderColor}`, boxSizing: "border-box" } : {}),
@@ -1211,6 +1216,7 @@ function CustomBadgeBuilder({ disabled, previewImage, onImageChange, editingBadg
                   ? `linear-gradient(${gradientDirection || "to right"}, ${color}, ${gradientColorEnd})`
                   : color;
                 const _outerStyle = {
+                  visibility: "hidden",
                   position: "absolute",
                   left: `${pos.x}%`, top: `${pos.y}%`,
                   transform: "translate(-50%,-50%)",
@@ -2323,6 +2329,7 @@ function MyBadgeCard({ badge, previewImage, fetcher, onEdit, isFirst, isLast }) 
         ? `linear-gradient(${badge.gradientDirection || "to right"}, ${badge.color}, ${badge.gradientColorEnd})`
         : badge.color;
       const _outerStyle = {
+        visibility: "hidden",
         position: "absolute",
         left: `${_px}%`, top: `${_py}%`,
         transform: "translate(-50%,-50%)",
