@@ -20,13 +20,15 @@ jobs:
       - name: Check production dependencies
         id: audit
         continue-on-error: true
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=moderate
       - run: npm ci --no-audit
       - run: npx --no-install prisma generate
       - run: npm run build
       - run: npm run typecheck
+      - run: npm run lint
       - run: node --test tests/*.test.mjs
       - run: node --check extensions/badge-blitz/assets/badge-blitz.js
+      - run: docker build -t badge-blitz-check .
       - name: Require successful production dependency check
         if: steps.audit.outcome != 'success'
         run: exit 1
