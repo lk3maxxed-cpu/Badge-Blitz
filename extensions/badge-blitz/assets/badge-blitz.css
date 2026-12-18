@@ -36,7 +36,6 @@
 .badge-blitz-badge[data-shape="RIBBON"] {
   padding: 4px 12px 4px 8px;
   border-radius: 0 4px 4px 0;
-  left: 0 !important;
 }
 
 /* Corner Pop — anchored to a corner, pops (scales) on card hover */
@@ -66,25 +65,4 @@
   display: inline-block;
   white-space: nowrap;
   animation: badge-blitz-marquee var(--bb-scroll-duration, 20s) linear infinite;
-}
-
-/* Positions */
-.badge-blitz-badge[data-position="TOP_LEFT"] {
-  top: 8px;
-  left: 8px;
-}
-
-.badge-blitz-badge[data-position="TOP_RIGHT"] {
-  top: 8px;
-  right: 8px;
-}
-
-.badge-blitz-badge[data-position="BOTTOM_LEFT"] {
-  bottom: 8px;
-  left: 8px;
-}
-
-.badge-blitz-badge[data-position="BOTTOM_RIGHT"] {
-  bottom: 8px;
-  right: 8px;
 }

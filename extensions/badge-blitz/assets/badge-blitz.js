@@ -1,12 +1,63 @@
+// Shared by the editor, saved previews and theme. Work in untransformed CSS
+// pixels so animation frames and previous corrections never feed back into layout.
+export function fitBadge(width, height, w, h, shape, effect, x, y) {
+  const bar = shape === "BAR", corner = shape === "CORNER_POP";
+  const gap = bar || corner ? 0 : Math.min(8, width / 10, height / 10);
+  const tilt = effect === "3d" && !bar && !corner;
+  // Orthographic tilt: X rotation followed by Y can mix height into width.
+  const peak = corner ? 1.18 : effect === "pulse" ? 1.12 : tilt ? 1.06 : 1;
+  const maxW = (w + (tilt ? 0.15 * h : 0)) * peak;
+  const maxH = h * peak;
+  const scale = Math.min(1, bar ? 1 : (width - 2 * gap) / maxW, (height - 2 * gap) / maxH);
+  const bound = (extent, size, percent) => {
+    const limit = Math.min(extent / 2, gap + size * scale / 2);
+    return Math.max(limit, Math.min(extent - limit, extent * percent / 100));
+  };
+  return { x: bar ? width / 2 : bound(width, maxW, x), y: bound(height, maxH, y), scale };
+}
+
+export function guardBadge(el, shape, effect, x, y) {
+  const frame = el.parentElement;
+  const bar = shape === "BAR", corner = shape === "CORNER_POP";
+  const s = el.style;
+  s.boxSizing = "border-box";
+  if (shape === "CIRCLE" && s.width.endsWith("px") && s.height.endsWith("px")) {
+    s.maxWidth = "none";
+  } else {
+    s.width = bar ? "100%" : "max-content";
+    s.maxWidth = bar || corner ? "100%" : "calc(100% - 16px)";
+    s.whiteSpace = "normal";
+    s.overflowWrap = "anywhere";
+    s.textAlign = "center";
+  }
+  function layout() {
+    const width = frame.clientWidth, height = frame.clientHeight;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    if (!width || !height || !w || !h) return;
+    const fit = fitBadge(width, height, w, h, shape, effect, x, y);
+    s.scale = bar ? "1 " + fit.scale : String(fit.scale);
+    if (corner) return; // corner transform-origin keeps its anchor fixed
+    // Individual scale also scales the translate(-50%) in the transform.
+    if (!bar) s.left = (fit.x + (fit.scale - 1) * w / 2) + "px";
+    s.top = (fit.y + (fit.scale - 1) * h / 2) + "px";
+  }
+  layout();
+  const observer = new ResizeObserver(layout);
+  observer.observe(el, {box: "border-box"});
+  observer.observe(frame);
+  return () => observer.disconnect();
+}
+
 /* Badge Blitz — Storefront Badge Injector */
 (function () {
   "use strict";
 
-  var shop = window.BadgeBlitzShop;
+  if (typeof window === "undefined" || !window.BadgeBlitzShop) return;
+
   // Use Shopify app proxy (same origin, no CORS) when no direct URL is configured
   var apiUrl = window.BadgeBlitzApiUrl || "/apps/badge-blitz";
 
-  if (!shop) return;
+
 
   // ── Animation keyframes (injected once) ───────────────────────────────────
   var STYLE_ID = "badge-blitz-styles";
@@ -17,7 +68,7 @@
       "@keyframes badge-blitz-marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}",
       ".badge-blitz-bar__scroll{display:inline-block;white-space:nowrap;animation:badge-blitz-marquee var(--bb-scroll-duration,20s) linear infinite}",
       "@keyframes bb-pulse{0%,100%{transform:translate(-50%,-50%) scale(1)}50%{transform:translate(-50%,-50%) scale(1.12)}}",
-      "@keyframes bb-pulse-bar{0%,100%{transform:translateY(-50%) scale(1)}50%{transform:translateY(-50%) scale(1.04)}}",
+      "@keyframes bb-pulse-bar{0%,100%{transform:translateY(-50%) scale(1)}50%{transform:translateY(-50%) scaleY(1.12)}}",
       "@keyframes bb-glow{0%,100%{opacity:1;filter:brightness(1)}50%{opacity:0.85;filter:brightness(1.4)}}",
       "@keyframes bb-shimmer{0%{background-position:200% center}100%{background-position:-200% center}}",
       // Overlay wrapper that sits over the image area without being clipped
@@ -72,10 +123,10 @@
       var rect = imgContainer.getBoundingClientRect();
       var cx = rect.left + rect.width  / 2;
       var cy = rect.top  + rect.height / 2;
-      var dx = (e.clientX - cx) / (rect.width  / 2);
-      var dy = (e.clientY - cy) / (rect.height / 2);
+      var dx = Math.max(-1, Math.min(1, (e.clientX - cx) / (rect.width / 2)));
+      var dy = Math.max(-1, Math.min(1, (e.clientY - cy) / (rect.height / 2)));
       var base = el.dataset.baseTransform || "";
-      el.style.transform = base + " perspective(400px) rotateY(" + (dx * 18) + "deg) rotateX(" + (-dy * 18) + "deg) scale(1.06)";
+      el.style.transform = base + " rotateY(" + (dx * 18) + "deg) rotateX(" + (-dy * 18) + "deg) scale(1.06)";
       el.style.transition = "transform 0.05s linear";
     }
     function onLeave() {
@@ -118,7 +169,7 @@
 
   function applyAnimEffect(el, badge, isBar) {
     var effect = badge.animEffect;
-    if (effect === "pulse") {
+    if (effect === "pulse" && badge.shape !== "CORNER_POP") {
       el.style.animation = isBar ? "bb-pulse-bar 1.6s ease-in-out infinite" : "bb-pulse 1.6s ease-in-out infinite";
     } else if (effect === "glow") {
       el.style.animation = "bb-glow 2s ease-in-out infinite";
@@ -298,6 +349,7 @@
       } else {
         el.textContent = badge.label;
       }
+      el.style.transformOrigin = (isBottom ? "bottom " : "top ") + (isRight ? "right" : "left");
       var cpHoverOnly  = !!badge.hoverOnly;
       var cpSlideIn    = !!badge.slideIn;
       var cpDuration   = badge.hoverDuration || 300;
@@ -401,10 +453,8 @@
     var circleSize = Math.round((badge.size || 12) * 0.6);
     el.style.cssText = [
       "position:absolute",
-      // Clamp values are size-aware so large badges at edge positions don't clip.
-      // halfW ≈ 3× font size covers most pill labels; halfH ≈ 1.2× font size.
-      "left:clamp(" + Math.max(26, Math.round((badge.size || 12) * 3)) + "px," + px + "%,calc(100% - " + Math.max(26, Math.round((badge.size || 12) * 3)) + "px))",
-      "top:clamp(" + Math.max(14, Math.round((badge.size || 12) * 1.2)) + "px," + py + "%,calc(100% - " + Math.max(14, Math.round((badge.size || 12) * 1.2)) + "px))",
+      "left:" + px + "%",
+      "top:" + py + "%",
       "transform:translate(-50%,-50%)",
       "font-size:" + (badge.size || 12) + "px",
       "font-weight:700",
@@ -461,6 +511,17 @@
   }
 
   // ── Inject badges into all product cards ──────────────────────────────────
+  function mountOverlay(parent, overlay, items) {
+    if (!overlay.children.length) return;
+    parent.appendChild(overlay);
+    items.forEach(function (badge, i) {
+      const right = (badge.position || "").includes("RIGHT");
+      const bottom = (badge.position || "").includes("BOTTOM");
+      guardBadge(overlay.children[i], badge.shape, badge.animEffect,
+        badge.positionX ?? (right ? 88 : 12), badge.positionY ?? (bottom ? 88 : 12));
+    });
+  }
+
   function injectBadges(badges) {
     if (!badges || !badges.length) return;
 
@@ -469,12 +530,18 @@
 
     cards.forEach(function (card) {
       // Skip cards that already got a badge overlay from us
-      if (card.querySelector(".bb-overlay")) return;
+      if (card.querySelector(".bb-overlay") || card.closest(".bb-overlay")) return;
+      // Product-info wrappers and gallery descendants can also carry data-product-id.
+      // The detail gallery has its own single overlay, independent of related cards.
+      if (card.closest(".product-media-container, .product__media-item, media-gallery, .product__media-wrapper, .thumbnail-list, .product__info-container") ||
+          card.querySelector(".product-media-container, media-gallery")) return;
 
       var productId = getProductId(card);
       var link = card.querySelector("a[href*='/products/']");
       var handleMatch = link && link.getAttribute("href").match(/\/products\/([^/?#]+)/);
       var overlayParent  = getOverlayParent(card);
+      const wrapper = card.closest(".card-wrapper, .product-card-wrapper, .product-card");
+      if (wrapper && wrapper !== card && wrapper.querySelector(".bb-overlay")) return;
 
       // Ensure the overlay parent is positioned so our overlay can anchor to it
       var parentPos = getComputedStyle(overlayParent).position;
@@ -483,7 +550,7 @@
       // Inject overlay as sibling of .card__media and .card__content inside
       // .card__inner so it shares their stacking context. z-index:10 then beats
       // both .card__media (z-index:0) and .card__content (z-index:auto, DOM order).
-      var overlay = document.createElement("div");
+      var items = [], overlay = document.createElement("div");
       overlay.className = "bb-overlay";
 
 
@@ -525,15 +592,15 @@
         }
 
         // 3D tilt
-        if (badge.animEffect === "3d" && badge.shape !== "BAR") {
+        if (badge.animEffect === "3d" && badge.shape !== "BAR" && badge.shape !== "CORNER_POP") {
           attach3DTilt(card, el);
         }
 
-        overlay.appendChild(el);
+        items.push(badge); overlay.appendChild(el);
       });
 
       // Empty overlays must never trigger another MutationObserver pass.
-      if (overlay.children.length) overlayParent.appendChild(overlay);
+      mountOverlay(overlayParent, overlay, items);
     });
   }
 
@@ -550,18 +617,19 @@
       var containers = document.querySelectorAll(".product-media-container");
       if (!containers.length) return;
       containers.forEach(function (container) {
-        if (container.querySelector(".bb-overlay")) return;
+        if (container.querySelector(".bb-overlay") || container.parentElement.closest(".product-media-container") ||
+            container.closest(".thumbnail, .thumbnail-list, .product__modal-opener--thumbnail")) return;
         var parentPos = getComputedStyle(container).position;
         if (parentPos === "static") container.style.position = "relative";
-        var overlay = document.createElement("div");
+        var items = [], overlay = document.createElement("div");
         overlay.className = "bb-overlay";
 
         badges.forEach(function (badge) {
           if (!shouldShowBadge(badge, handle)) return;
           var el = createBadgeElement(badge, container);
-          overlay.appendChild(el);
+          items.push(badge); overlay.appendChild(el);
         });
-        if (overlay.children.length) container.appendChild(overlay);
+        mountOverlay(container, overlay, items);
       });
     });
   }
