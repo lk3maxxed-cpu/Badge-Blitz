@@ -243,10 +243,10 @@
       if (!ids.length) return false;
       var pid = String(productId).toLowerCase();
       return ids.some(function (id) {
-        return String(id).toLowerCase() === pid;
+        return String(id).replace("gid://shopify/Product/", "").toLowerCase() === pid;
       });
     }
-    return true; // ALL
+    return badge.targetType === "ALL";
   }
 
   // ── Create a badge DOM element ─────────────────────────────────────────────
@@ -422,6 +422,8 @@
     } else {
       el.style.backgroundColor = badge.color;
     }
+    if (badge.shape === "SQUARE") el.style.borderRadius = "4px";
+    if (badge.shape === "RIBBON") { el.style.borderRadius="0 4px 4px 0"; el.style.padding="4px 12px 4px 8px"; }
     el.dataset.baseTransform = "translate(-50%,-50%)";
     applyDesignProps(el, badge);
     applyAnimEffect(el, badge, false);
@@ -441,7 +443,7 @@
 
   // ── Fetch badges from the API ──────────────────────────────────────────────
   function fetchBadges(callback) {
-    var url = apiUrl.replace(/\/$/, "") + "/api/badges?shop=" + encodeURIComponent(shop);
+    var url = apiUrl.replace(/\/$/, "") + "/api/badges";
     var xhr = new XMLHttpRequest();
     xhr.open("GET", url, true);
     xhr.timeout = 8000;
@@ -469,7 +471,9 @@
       // Skip cards that already got a badge overlay from us
       if (card.querySelector(".bb-overlay")) return;
 
-      var productId      = getProductId(card);
+      var productId = getProductId(card);
+      var link = card.querySelector("a[href*='/products/']");
+      var handleMatch = link && link.getAttribute("href").match(/\/products\/([^/?#]+)/);
       var overlayParent  = getOverlayParent(card);
 
       // Ensure the overlay parent is positioned so our overlay can anchor to it
@@ -481,7 +485,7 @@
       // both .card__media (z-index:0) and .card__content (z-index:auto, DOM order).
       var overlay = document.createElement("div");
       overlay.className = "bb-overlay";
-      overlayParent.appendChild(overlay);
+
 
       var positionUsed = {};
 
@@ -496,7 +500,7 @@
           posKey = (badge.positionX != null ? badge.positionX.toFixed(0) : "L") + ":" + (badge.positionY != null ? badge.positionY.toFixed(0) : "T");
         }
         if (positionUsed[posKey]) return;
-        if (!shouldShowBadge(badge, productId)) return;
+        if (!shouldShowBadge(badge, productId) && !(handleMatch && shouldShowBadge(badge,handleMatch[1]))) return;
         positionUsed[posKey] = true;
 
         var el = createBadgeElement(badge, card);
@@ -528,8 +532,8 @@
         overlay.appendChild(el);
       });
 
-      // If no badges ended up in the overlay, remove it (keep DOM clean)
-      if (!overlay.children.length) overlay.remove();
+      // Empty overlays must never trigger another MutationObserver pass.
+      if (overlay.children.length) overlayParent.appendChild(overlay);
     });
   }
 
@@ -551,13 +555,13 @@
         if (parentPos === "static") container.style.position = "relative";
         var overlay = document.createElement("div");
         overlay.className = "bb-overlay";
-        container.appendChild(overlay);
+
         badges.forEach(function (badge) {
           if (!shouldShowBadge(badge, handle)) return;
           var el = createBadgeElement(badge, container);
           overlay.appendChild(el);
         });
-        if (!overlay.children.length) overlay.remove();
+        if (overlay.children.length) container.appendChild(overlay);
       });
     });
   }
